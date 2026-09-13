@@ -65,6 +65,7 @@ if (!isset($app) || !is_array($app)) {
                 <div><dt>Geometry</dt><dd id="inspector-geometry">-</dd></div>
                 <div><dt>Positions</dt><dd id="inspector-positions">0</dd></div>
                 <div><dt>BBox monde</dt><dd id="inspector-bounds">-</dd></div>
+                <div><dt>Analyses geodesiques</dt><dd id="inspector-analysis">-</dd></div>
                 <div><dt>Properties</dt><dd id="inspector-properties">{}</dd></div>
             </dl>
         </section>
