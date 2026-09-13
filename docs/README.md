@@ -30,6 +30,8 @@ Les polygones restent non simplifies par defaut afin d'eviter les fissures entre
 
 La section `Composition` filtre les points, lignes, surfaces, collections et labels. Un clic sur une geometrie visible alimente le panneau technique avec son type, son identifiant, ses positions, sa bbox projetee et ses proprietes.
 
+La grille 2D n'est pas fixee a l'ecran : ses lignes sont calculees depuis la camera et les coordonnees monde projetees, avec des pas adaptatifs `1/2/5` et deux axes visibles a l'origine `0,0`. Elle donne un repere de type tuilage XYZ sans ajouter de serveur de tuiles. La grille 3D conserve ce principe visuel avec des lignes mineures, majeures et des axes renforces sur le plan de base.
+
 ## Import GeoJSON
 
 Le bouton d'import accepte `.json` et `.geojson`. Le traitement utilise un Worker lorsque le navigateur le permet. Le traitement valide les limites de profondeur, de positions et de dimensions, puis expose les avertissements et les pertes dans l'interface.

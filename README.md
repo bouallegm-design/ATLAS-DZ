@@ -17,6 +17,7 @@ Le fichier `index.php` sert la page et les fichiers statiques depuis le meme dos
 - `data/shapes.js` est charge par defaut au demarrage; `data/model3d.js` est charge uniquement lors du passage en mode 3D.
 - Mode `AUTO` intelligent : rendu 2D au demarrage, puis modele 3D de test sur demande.
 - Canvas 3D sans dépendance externe : pyramide, grille au niveau zéro, orbite, rotation, zoom, éclairage par normales et triangulation des faces.
+- Grille 2D ancree dans l'espace monde : pas adaptatif de type 1/2/5, lignes fixes sur les coordonnees projetees et axes d'origine `0,0`.
 - Demonstration de `Point`, `MultiPoint`, `LineString`, `MultiLineString`, `Polygon` avec trou, `MultiPolygon` et `GeometryCollection`.
 - Clic sur une forme pour afficher son type, son identifiant, sa bbox, son nombre de positions et ses proprietes techniques.
 - Selection automatique WebGL2, WebGL1 ou Canvas 2D.

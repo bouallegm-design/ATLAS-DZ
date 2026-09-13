@@ -46,7 +46,7 @@ export class CanvasRenderer {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = scene.background;
     ctx.fillRect(0, 0, scene.width, scene.height);
-    this.grid(scene);
+    if (scene.camera) this.grid(scene.camera);
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, 0, scene.width, scene.height);
@@ -103,7 +103,7 @@ export class CanvasRenderer {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = this.cache.background ?? '#071d22';
     ctx.fillRect(0, 0, camera.width, camera.height);
-    this.grid({ width: camera.width, height: camera.height });
+    this.grid(camera);
     this.compositeCache(camera);
     const compositeMs = performance.now() - compositeStart;
     return { ...stats, cacheHit, rebuildMs: Number(rebuildMs.toFixed(2)), compositeMs: Number(compositeMs.toFixed(2)) };
@@ -160,12 +160,35 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  grid(scene) {
+  grid(camera) {
     const ctx = this.context;
-    const gap = Math.max(48, Math.min(105, scene.width / 9));
-    ctx.save(); ctx.strokeStyle = 'rgba(124,190,181,.075)'; ctx.lineWidth = 1;
-    for (let x = gap / 2; x < scene.width; x += gap) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, scene.height); ctx.stroke(); }
-    for (let y = gap / 2; y < scene.height; y += gap) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(scene.width, y); ctx.stroke(); }
+    const topLeft = camera.screenToWorld({ x: 0, y: 0 });
+    const bottomRight = camera.screenToWorld({ x: camera.width, y: camera.height });
+    const targetPixels = 88;
+    const rawStep = targetPixels / camera.scale;
+    const magnitude = 10 ** Math.floor(Math.log10(Math.max(rawStep, 1e-12)));
+    const normalized = rawStep / magnitude;
+    const step = (normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10) * magnitude;
+    const firstX = Math.floor(Math.min(topLeft.x, bottomRight.x) / step) * step;
+    const lastX = Math.ceil(Math.max(topLeft.x, bottomRight.x) / step) * step;
+    const firstY = Math.floor(Math.min(topLeft.y, bottomRight.y) / step) * step;
+    const lastY = Math.ceil(Math.max(topLeft.y, bottomRight.y) / step) * step;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(124,190,181,.12)';
+    ctx.lineWidth = 1;
+    for (let worldX = firstX; worldX <= lastX + step * .5; worldX += step) {
+      const screenX = camera.worldToScreen({ x: worldX, y: 0 }).x;
+      ctx.beginPath(); ctx.moveTo(screenX, 0); ctx.lineTo(screenX, camera.height); ctx.stroke();
+    }
+    for (let worldY = firstY; worldY <= lastY + step * .5; worldY += step) {
+      const screenY = camera.worldToScreen({ x: 0, y: worldY }).y;
+      ctx.beginPath(); ctx.moveTo(0, screenY); ctx.lineTo(camera.width, screenY); ctx.stroke();
+    }
+    const originX = camera.worldToScreen({ x: 0, y: 0 }).x;
+    const originY = camera.worldToScreen({ x: 0, y: 0 }).y;
+    ctx.strokeStyle = 'rgba(232,184,106,.35)'; ctx.lineWidth = 1.25;
+    if (originX >= 0 && originX <= camera.width) { ctx.beginPath(); ctx.moveTo(originX, 0); ctx.lineTo(originX, camera.height); ctx.stroke(); }
+    if (originY >= 0 && originY <= camera.height) { ctx.beginPath(); ctx.moveTo(0, originY); ctx.lineTo(camera.width, originY); ctx.stroke(); }
     ctx.restore();
   }
 
