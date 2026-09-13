@@ -8,3 +8,4 @@ Thumbs.db
 *.tmp
 .env
 .env.*
+data/datasets/commune-boundaries-1536-lines.geojson
