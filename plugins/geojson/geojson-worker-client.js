@@ -1,0 +1,95 @@
+import { GeoEngineError } from '../../geo-engine/core/errors.js';
+import { GeoJSONSource, asFeatureCollection } from './geojson-source.js?v=20260913-geometry10';
+import { ProjectedFeatureCache } from '../../geo-engine/geometry/projected-cache.js';
+import { WebMercatorProjection } from '../../geo-engine/core/web-mercator.js';
+import { collectionContainsPolygon, collectionGeometrySummary } from '../../geo-engine/geometry/inspect.js';
+
+export class GeoJSONWorkerClient {
+  constructor(options = {}) {
+    this.options = options;
+    this.sequence = 0;
+    this.maxBytes = options.maxBytes ?? 512 * 1024 * 1024;
+    this.active = null;
+  }
+
+  async parseFile(file, options = {}) {
+    this.cancel('Un nouvel import a remplace le precedent');
+    if (file.size > this.maxBytes) {
+      throw new GeoEngineError('Fichier GeoJSON trop volumineux avant decodage', {
+        code: 'MAX_BYTES', bytes: file.size, maxBytes: this.maxBytes,
+      });
+    }
+    const requestId = ++this.sequence;
+    const readStarted = performance.now();
+    options.onProgress?.({ phase: 'read', message: 'Lecture du fichier', progress: 0.05, elapsedMs: 0 });
+    const buffer = await file.arrayBuffer();
+    options.onProgress?.({ phase: 'read', message: 'Fichier lu en memoire', progress: 0.12, elapsedMs: performance.now() - readStarted, bytes: buffer.byteLength });
+    if (options.useWorker === false || typeof Worker === 'undefined') return this.fallback(buffer, options);
+    return new Promise((resolve, reject) => {
+      const worker = new Worker(new URL('../../geo-engine/workers/geojson-worker.js?v=20260913-geometry10', import.meta.url), { type: 'module' });
+      const id = requestId;
+      this.active = { id, worker, reject };
+      worker.onmessage = (event) => {
+        if (event.data.id !== id) return;
+        if (event.data.progress) {
+          options.onProgress?.(event.data.progress);
+          return;
+        }
+        worker.terminate();
+        if (this.active?.id === id) this.active = null;
+        if (event.data.ok) resolve({
+          data: event.data.data ?? null, summary: event.data.summary,
+          warnings: event.data.warnings ?? [], stats: event.data.stats ?? {}, timings: event.data.timings ?? {},
+          projected: event.data.projected, projectedIndex: event.data.projectedIndex, worker: true,
+        });
+        else reject(new GeoEngineError(event.data.error.message, event.data.error.context));
+      };
+      worker.onerror = () => {
+        worker.terminate();
+        if (this.active?.id === id) this.active = null;
+        // The original buffer is detached after transfer. Re-read only on the
+        // exceptional fallback path instead of doubling memory for every import.
+        file.arrayBuffer().then((fallbackBuffer) => this.fallback(fallbackBuffer, options)).then(resolve, reject);
+      };
+      worker.postMessage({ id, buffer, options: this.options, request: { compact: options.compact === true } }, [buffer]);
+    });
+  }
+
+  cancel(message = 'Import annule') {
+    if (!this.active) return false;
+    const { worker, reject } = this.active;
+    this.active = null;
+    worker.terminate();
+    reject(new GeoEngineError(message, { code: 'IMPORT_ABORTED' }));
+    return true;
+  }
+
+  fallback(buffer, options = {}) {
+    const decodeStart = performance.now();
+    const text = new TextDecoder().decode(buffer);
+    options.onProgress?.({ phase: 'decode', message: 'Decodage UTF-8 termine', progress: 0.2, elapsedMs: performance.now() - decodeStart, chars: text.length });
+    const parseStart = performance.now();
+    options.onProgress?.({ phase: 'parse', message: 'Validation et normalisation', progress: 0.32 });
+    const result = new GeoJSONSource(this.options).parse(text);
+    const data = asFeatureCollection(result.data);
+      const summary = {
+      featureCount: data.features.length,
+      containsPolygon: collectionContainsPolygon(data),
+      geometry: collectionGeometrySummary(data),
+    };
+    const parseMs = performance.now() - parseStart;
+    if (options.compact !== true) return Promise.resolve({ data, summary, warnings: result.warnings, stats: result.stats, timings: { decodeMs: performance.now() - decodeStart, parseMs }, worker: false });
+    options.onProgress?.({ phase: 'project', message: 'Projection et indexation', progress: 0.72, elapsedMs: parseMs });
+    const projectStart = performance.now();
+    const projected = new ProjectedFeatureCache(new WebMercatorProjection()).load(data, {
+      retainSourceGeometry: false,
+      reuseCoordinates: true,
+    });
+    options.onProgress?.({ phase: 'ready', message: 'Source prete', progress: 1 });
+    return Promise.resolve({
+      data: null, summary, warnings: result.warnings, stats: result.stats,
+      timings: { decodeMs: performance.now() - decodeStart, parseMs, projectMs: performance.now() - projectStart },
+      projected: projected.features, projectedIndex: projected.serializeIndex(), worker: false,
+    });
+  }
+}

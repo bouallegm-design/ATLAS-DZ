@@ -1,0 +1,10 @@
+# System and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Local runtime and temporary files
+*.log
+*.tmp
+.env
+.env.*
