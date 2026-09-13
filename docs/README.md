@@ -6,6 +6,8 @@ L'etat de l'art 2D/3D (2025-2026) et le plan d'ameliorations priorise (P0-P3) so
 
 La vision longue — analyse des moteurs de reference (MapLibre, Leaflet, OpenLayers, QGIS, Cesium, ArcGIS, stack OSM), protocoles, gap fonctionnel et roadmap en phases agent (P0 a P14 + P parallele) — est dans [`ROADMAP-001-moteur-geospatial-2d-3d.md`](ROADMAP-001-moteur-geospatial-2d-3d.md). La v2 est la fusion arbitree des deux analyses, cross-checkees contre le code et l'ADR-001 : commencer par P0 (tests) puis P1 (certification sur les 1541 communes).
 
+Le **moteur de pilotage operationnel** (tickets atomiques P0 a P13, regles R1-R10, gates PAUSE/GO) est [`ATLAS-DZ-MOTEUR-ROADMAP-v3.md`](ATLAS-DZ-MOTEUR-ROADMAP-v3.md). C'est lui qui ordonne l'execution : une mission = un ticket, arret au Gate suivant validation.
+
 ## Flux de demarrage
 
 ```text
@@ -49,4 +51,4 @@ Pour chaque changement structurel :
 3. Mettre a jour `ADR-001-geospatial-architecture-v3.md` si une decision d'architecture change.
 4. Verifier la syntaxe des modules JavaScript avec `node --check` si Node.js est disponible.
 
-Cette distribution ne contient volontairement aucun fichier de test, benchmark, screenshot, archive, source TypeScript ou configuration npm.
+Cette distribution ne contient volontairement aucun benchmark, screenshot, archive, source TypeScript ou configuration npm. Le dossier `tests/` (exécutable via `node --test` depuis la racine) fait exception : il n'est **jamais** charge par le runtime (`index.php`) et ne doit jamais devenir une dependance de production (regle R8 de [`ATLAS-DZ-MOTEUR-ROADMAP-v3.md`](ATLAS-DZ-MOTEUR-ROADMAP-v3.md)).
