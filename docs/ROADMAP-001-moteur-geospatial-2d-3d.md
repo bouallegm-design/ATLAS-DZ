@@ -1,459 +1,526 @@
-# ROADMAP-001 — Moteur géospatial 2D/3D industriel
+# ROADMAP-001 (v2 fusion) — Moteur géospatial 2D/3D industriel
 
 > **Date** : 2026-09-13 · **Base** : `3c6eead` · **Complément de** : `TECH-REPORT-001-plan-ameliorations-2d-3d.md`
 >
-> Objectif : construire, **sans dépendance externe**, un moteur cartographique 2D/3D de niveau « application d'État » (fonction publique algérienne : données locales, offline d'abord, multilingue FR/AR/EN), en phases petites et vérifiables — **chaque tâche = 1 commit atomique codable par un agent IA** avec ses critères d'acceptation.
+> **v2 = fusion arbitrée** de deux analyses : la ROADMAP-001 v1 (état de l'art 2025-2026, gap complet, phases) et l'analyse comparative « Compagnon d'exécution de l'ADR-001 » (tickets alignés sur les Étapes 0-10 de l'ADR, 1541 communes, R-tree, analyse géométrique, attribution). Toutes les affirmations factuelles ont été **vérifiées contre le code et l'ADR-001** (§0). Chaque tâche = 1 commit atomique codable par un agent IA, avec critères d'acceptation.
 
 ---
 
-## A. Analyse profonde de l'existant (ce que le moteur sait déjà faire)
+## 0. Cross-check — vérifications et arbitrages
 
-Inventory complet — c'est déjà un vrai moteur, pas un prototype de démo :
+### 0.1 Vérification des affirmations de l'analyse comparée (contre le code réel)
 
-| Domaine | Ce qui existe | État |
+| Affirmation | Verdict | Preuve |
 |---|---|---|
-| Projection | Web Mercator EPSG:3857 sphérique, roundtrip exact, clamp ±85,05° | ✅ solide |
-| Caméra 2D | pan, zoom ancre, pinch, double-clic, `fitBounds`, bornes 0–22 | ✅ solide |
-| Données | GeoJSON **validé en mode safe** : réparation contrôlée (anneaux, winding, re-typage, nombres textuels, clamp), limites (depth, positions, dimensions), avertissements par chemin, statistiques complètes | ✅ au-dessus de la moyenne |
-| Index | Grille spatiale + culling viewport + sérialisation/hydratation (transferable Worker) | ✅ bon |
-| Rendu 2D | Canvas2D **avec cache incrémental** (buffer hors écran + marge, pan = `drawImage`), WebGL1/2 avec **sommets quantisés** (`u_quantization`, façon MVT), points antialiasés en shader | ✅ bon |
-| Rendu 3D | WebGL2 + **WebGPU** (WGSL), orbite, éclairage par normales, triangulation ear-clipping, grille native, normalisation z | ✅ bon pour la taille |
-| Capabilities | Probe GPU réel (pixel de sortie), sélection backend, repli WebGL→Canvas, **qualité dynamique** 3 paliers (FPS, DPR, simplification, labels) | ✅ excellent |
-| Picking | Hit-test CPU (points, segments, polygones avec trous, collections) | ⚠️ OK petit dataset, plafonne sur le gros |
-| Pipeline import | Worker + fallback synchrone, annulation par génération, progression, 512 Mo / 10 M positions | ✅ solide |
-| Télémétrie | v2 : distributions par mode (p95/p99), export JSON IA, mémoire | ✅ bon |
-| Squelette web | Front controller PHP, CSP, anti path-traversal, cache-busting | ✅ correct |
-| UI | 7 couches, inspecteur technique, coordonnées curseur, panneau télémétrie live, import/export | ✅ fonctionnel |
-| Réseau | **Aucun** (contrainte assumée : 100 % local) | ✅ par conception |
+| `styleKey` présent dans `tessellate.js` (regroupement par style) | ✅ Vrai | `tessellate.js:53` — `styleKey(type, style)`, utilisé lignes 119/136 : les primitives sont déjà groupées par style avant quantification |
+| Trous **non** tessellés en GPU, documenté honnêtement | ✅ Vrai | Commentaire `tessellate.js` : « Le premier anneau est tesselle ; les trous restent au backend Canvas jusqu'au bridge d'anneaux » ; confirmé aussi dans `buildMesh` (WebGL3D : `face[0]` seul) |
+| `FpsMonitor` à hystérésis | ✅ Vrai | `fps-monitor.js` : fenêtre 30 frames, dégradation après 2 s < 24 fps, amélioration après 5 s > 55 fps |
+| Clipping Sutherland-Hodgman (polygones) + Cohen-Sutherland (lignes) | ✅ Vrai | `clip.js` : `clipPolygon` = S-H sur les 4 arêtes ; `clipLine` via `code(point, bounds)` = outcodes C-S |
+| ADR §13 = TileManager posé en théorie | ✅ Vrai | `# 13. Architecture cible des tuiles` |
+| ADR §29 = « mesurer avant de trancher » + RBush/earcut comme références | ✅ Vrai | §29 : « Le critère reste : **mesurer avant de remplacer ou d'ajouter** » ; références RBush, earcut, Turf listées |
+| ADR §35 attribution, §36 versionnement, §39 DoD format propriétaire | ✅ Vrais | sections existantes |
+| Étapes 0-10 déjà définies dans l'ADR | ✅ Vrai | `# 32. Ordre de développement corrigé` — Étape 0 Socle → Étape 10 Optimisation finale |
+| Étape 5 = GPX/KML/TopoJSON | ✅ Vrai | « GPX/KML/TopoJSON peuvent être ajoutés ici » |
+| ADR-008 (édition) déjà nommé | ✅ Vrai | §41 — **mais l'ADR utilise deux fois le numéro ADR-008** (Topologie partagée **et** Édition géométrique) : coquille ADR à corriger |
+| **1541 communes** = banc d'essai principal | ✅ Vrai, et sous-pondéré dans la v1 | ADR §2, §31 bis, §38 : « Les 1541 communes algériennes deviennent le benchmark fonctionnel principal » |
+| ADR §14 = deux modes de consommation (A monolithique / B tuilage) | ✅ Vrai | La démarche « tuile virtuelle depuis GeoJSON » de l'analyse comparée est alignée sur l'ADR — intégrée (P4) |
+| ADR §31 = GeoJSON/MVT/PMTiles → Interop Layer → Engine → Native | ✅ Vrai | Justifie : lecteurs de standards **d'abord**, format natif **après** certification |
+| UTM 29N/30N/31N pertinentes pour l'Algérie | ✅ Vrai | GRG (grille nationale DGSN) = zones 29/30/31. Constantine (3,05°E) ≈ zone UTM standard 31N |
+| WMTS peut véhiculer du MVT (OGC Testbed-13) | ✅ Vrai | rapport Testbed-13 |
+| PMTiles v3 : ID Hilbert, répertoire compressé, lecture par range requests | ✅ Vrai (approximation correcte) | spec PMTiles v3 |
+| I3S standard OGC depuis 2016 ; 3D Tiles OGC depuis 2018 (v1.1) | ✅ Vrais | — |
+| WebGPU déjà écrit, en avance sur l'écosystème | ✅ Vrai | `geo-engine/render/webgpu/` (WGSL, depth24plus) ; MapLibre WebGPU encore expérimental |
+| **« Pas de Content-Security-Policy visible dans index.php »** | ❌ **FAUX** | `index.php` envoie bien une CSP (`default-src 'self'; script-src 'self' 'unsafe-inline'; …`). La tâche correcte : **resserrer** (retirer `'unsafe-inline'`), pas créer |
+| « L'ADR interdit les tests » | ⚠️ Nuance | C'est le **README** (Maintenance) qui l'écrit ; l'ADR §29 autorise les bibliothèques externes comme « référence de tests ». Ajout d'un `tests/` jamais chargé par le runtime est compatible — à acter par amendement README |
 
-**Ce que l'analyse révèle comme ADN** : le moteur reproduit déjà, en miniature, le pipeline MapLibre (Worker de parse → layout → index → render GPU) et le modèle de quantification MVT. Ce qu'il manque n'est pas « la brique de base » mais **les 4 piliers des moteurs industriels** :
+### 0.2 Corrections apportées à la ROADMAP v1 (mes erreurs, corrigées ici)
 
-1. **La pyramide de tuiles** (z/x/y) → charger du volume sans tout charger ;
-2. **Le style déclaratif** (Style Spec) → séparer les données de la cartographie ;
-3. **Le monde 3D cartographique** (pitch/terrain/extrusion) plutôt qu'un orbiteur de modèles isolés ;
-4. **L'interopérabilité OGC** (protocoles et formats du monde institutionnel).
+| Erreur v1 | Correction |
+|---|---|
+| T3-4 « coordonnées GRG (UTM 26N) » | **Faux** — 26N couvre 12°E-18°E (Libye). Correction : affichage **GRG zones 29/30/31 (DGSN)** ; Constantine ≈ UTM standard 31N |
+| T6-5 « index H3 ou Hilbert » | L'ADR vise un **R-tree** (« R-tree si nécessaire », RBush en référence §29) ; H3/S2 n'y figurent pas. Correction : **R-tree STR** candidat primaire (benchmark vs grille) ; H3/S2 seulement si couche d'analyse/agrégation future |
+| Numérotation ADR (v1 proposait « ADR-003 vendorisation », « ADR-004 PMTiles ») | **Conflit** : l'ADR-001 §41 réserve déjà ADR-002…010 (TileManager, pivot, cache, format, encodage, conteneur, topologie/édition, styles, labels). Correction : mes décisions politiques deviennent **ADR-011…015** (§7) |
+| Saut direct vers MVT/PMTiles réels | L'ADR §14 (Mode A monolithique avant Mode B tuilage) justifie l'étape intermédiaire : **tuile virtuelle** depuis le GeoJSON existant pour valider l'API TileManager avant les vrais décodeurs (intégrée en P4) |
+| Pas de phase « analyse géométrique » | L'ADR §20 la prévoit (Étape 2) — intégrée en P2 |
+| Pas de phase « attribution/provenance » | ADR §35-36 — intégrée en P12 |
+| 1541 communes sous-pondérées | C'est LE dataset de benchmark de l'ADR — mis en tête (P1) |
 
-La roadmap de la partie F est construite exactement sur ces 4 piliers.
+### 0.3 Arbitrages des désaccords restants
 
----
-
-## B. Comment fonctionnent les grands moteurs mondiaux
-
-### B.1 MapLibre GL JS / Mapbox GL JS — la référence 2D/3D WebGL
-
-Fork communautaire de Mapbox GL JS v1 (BSD), ~250 Ko gzip, **4 M de téléchargements npm/semaine** ; Mapbox GL est sa version gérée (licence propriétaire, tokens) [1][2]. C'est le standard 2026 des nouvelles cartes web [4].
-
-**Pipeline** (c'est LE schéma à copier) [3] :
-
-```
-Fetch tuile (MVT .pbf)
-  → WebWorker : parse PBF + « layout » (Buckets par famille de couches,
-      vertex/index buffers prêts pour le GPU, FeatureIndex en grille)
-  → Upload GPU (une fois par tuile)
-  → Par frame : Painter itère les couches du style → bind programme + drawElements
-```
-
-- **Style JSON déclaratif** (Mapbox Style Spec v8) : `sources` + `layers` (background, fill, line, circle, symbol, raster, heatmap, **fill-extrusion**, hillshade…) avec propriétés `paint`/`layout` **data-driven** (expressions `get`, `match`, `interpolate`, `step`) — le client change le rendu sans re-encoder les tuiles [1][5].
-- **MVT** : géométrie binaire Protobuf, **sommets quantisés 14 bits par tuile**, multi-couches, attributs par feature → on envoie la géométrie une fois, on la style à l'infini [1][5].
-- **3D** : `pitch` + `bearing` (rotation/inclinaison), **terrain** via tuiles quantized-mesh, **fill-extrusion** (bâtiments), sky, nuages — le tout sur le même canvas WebGL que le 2D [2][5].
-- **PMTiles** : source locale de fait (un fichier, range requests) [6][7].
-- **Labels** : glyphes SDF dans des atlas PBF + collision temps réel [3].
-
-**Leçon pour ATLAS-DZ** : la tuile + le style JSON sont les deux abstractions qui font tout le reste (LOD, offline, multi-styles, performance).
-
-### B.2 Leaflet — la légèreté (et sa limite)
-
-~42 Ko gzip, **pas de WebGL** : tuiles raster dans le DOM, vecteurs en **SVG/Canvas**, API impérative, 6,7 M téléchargements/semaine, 200+ plugins [1][4]. À 10 000 features en mode Canvas : **~15-20 FPS** et dégradation ; aucune 3D [2].
-
-**Leçons** : (1) la simplicité de l'API publique est une valeur industrielle (Leaflet est partout parce qu'on le code en 10 lignes) ; (2) le plafond raster/DOM est exactement ce qu'ATLAS-DZ doit éviter — nos données 2D partent tout de suite vers le GPU ; (3) un bon moteur expose une API du niveau « `map.setView([30.05, 3.05], 10)` ».
-
-### B.3 OpenLayers — le couteau suisse OGC
-
-Canvas + WebGL vectoriel, **toute projection Proj4** (seul à faire du re-projetage natif client), **WMS/WFS/WMTS/WCS first-class**, peut lire les styles Mapbox (`ol-mapbox-style`), ~40-50 FPS à 10 k features [2][4].
-
-**Leçons** : (1) pour une application d'État, le support OGC natif est ce que demande l'écosystème institutionnel ; (2) la reprojection client est lourde — mieux vaut la faire serveur (WMS/WMTS) et rester EPSG:4326/3857 côté client (décision §G).
-
-### B.4 QGIS — la référence desktop (et son modèle 3D)
-
-- **Modèle 2D** : `QgsMapLayer` → `Qgs{Abstract}Renderer` (quelles features) → `QgsSymbol` (comment elles se rendent) — le même schéma Renderer/Symbol s'applique en 3D [8]. C'est l'abstraction « couche → style → symbole » que reprendra notre Style Spec (§C).
-- **Vecteur tuilé** : couche MVT (MVT d'un serveur XYZ, MBTiles local ou dossier), lecture du **style Mapbox GL converti en QML** — preuve que le Style Spec est devenu un format d'échange inter-applications [9].
-- **Vue 3D** : rendu par **chunked entities** (LOD paginé), terrain DEM en tuiles, lecture de **quantized-mesh** (AGI/Cesium) comme source d'élévation, extractum piloté par les attributs [8].
-- **OGC** : WMS/WFS/WMTS/WCS natifs, OGC API Tiles en cours d'adoption [10].
-
-**Leçons** : (1) Renderer/Symbol = le bon découpage de notre système de style ; (2) quantized-mesh est **déjà le format terrain interopérable de facto** (QGIS, Cesium, ArcGIS) ; (3) le LOD paginé par chunks est la façon d'absorber le volume.
-
-### B.5 Cesium — la référence 3D planétaire
-
-- **3D Tiles** : glTF + `geometricError` par tuile → conversion en **SSE (pixels)** → raffinement récursif au-dessus d'un seuil (~16 px), stratégies `REPLACE`/`ADD` ; bounding volumes (sphère/BOB/région) pour le culling [11].
-- **Optimisations production** : SSE dynamique (distance), **SSE fovéée** (centre d'abord), résolution progressive basse qualité d'abord, **budget mémoire** (`cacheBytes`) avec déchargement des tuiles hors vue [12].
-- **Terrain** : quantized-mesh (16 bits par coordonnée) [13].
-- Telemétrie interne : SSE mesurée **par tuile et par frame** (`tileScreenSpaceErrorThisFrame`) [14].
-
-**Leçons** : le SSE en pixels est l'unité de décision LOD universelle (2D et 3D) — il devient notre métrique de certification (§F, P6).
-
-### B.6 ArcGIS (Maps SDK / Enterprise) — le catalogue industriel
-
-Le **catalogue de types de couches** d'ArcGIS SDK JavaScript est la liste de courses de l'« app d'État » [15] : `TileLayer`, `VectorTileLayer`, `FeatureLayer`, `GeoJSONLayer`, `CSVLayer`, `KMLLayer`, `ImageryLayer`, `OGCFeatureLayer`, `OpenStreetMapLayer`, **`WMTSLayer`**, `WebTileLayer`, **`IntegratedMesh3DTilesLayer`** (3D Tiles), **`IntegratedMeshLayer`**, `ElevationLayer`, `PointCloudLayer` (LiDAR), `VoxelLayer` (sous-sol), `GaussianSplatLayer` (photogrammétrie), `BuildingSceneLayer`, `MediaLayer` (image/vidéo géoréférencée)… Les **web scenes** = JSON d'état (basemap, couches, styles, popups) — l'ancêtre de nos presets de style. `hitTest()` = picking unifié 2D/3D.
-
-**Leçons** : (1) chaque couche est une classe avec une source, un style et des limites documentées — c'est notre contrat `Source`/`Layer` ; (2) les formats 3D institutionnels = 3D Tiles + glTF + quantized-mesh (rien d'autre ne passe le cap) ; (3) l'état de la carte sérialisable en JSON (web map) est une exigence « application d'État » (partager une vue entre services).
-
-### B.7 La chaîne de production OSM (le monde de la donnée)
-
-```
-OSM .osm.pbf (planète)
-  → osm2pgsql / imposm          (charge PostGIS, update incrémental)
-  → tippecanoe / Planetiler     (découpe en tuiles MVT/MBTiles/PMTiles, simplification par zoom)
-  → tileserver-gl / martin      (service des tuiles)   — ou directement un fichier .pmtiles
-  → MapLibre + style JSON + glyphes PBF (Noto…) + sprites PNG
-```
-
-Protomaps publie le **planétaire en PMTiles (~120 Go, z0–15) gratuitement**, avec extraction régionale par CLI ; GDAL ≥ 3.8 lit/écrit PMTiles nativement ; PostGIS génère du MVT à la volée (`ST_AsMVT`) [16][17][18].
-
-**Leçons** : (1) le **PMTiles régional** (l'Algérie entière ≈ quelques Go) est la donnée de base de notre app : offline, versionnée, sans serveur ; (2) la simplification se fait **par zoom** à la production — notre simplification client (DP/VW) ne doit que peaufiner ; (3) les glyphes sont des atlas PBF — on pourra porter le format (ou le générer en interne).
-
-### B.8 deck.gl / Kepler.gl — la visualisation massive
-
-Layers WebGL sur MapLibre/Mapbox, **picking GPU « color picking »** (ID par pixel, 24 bits), instancing, 10 M+ points [19]. **Leçon** : le picking couleur est le standard pour toute sélection en masse (P4-4).
+| Point | Analyse comparée | ROADMAP v1 | **Arbitrage** |
+|---|---|---|---|
+| Picking 3D | Ray-casting CPU sur triangles | GPU color picking | **Color picking** (standard deck.gl/webglfundamentals, O(1) en profondeur, tient 100 k objets) ; ray-casting CPU seulement comme fallback mesh faible (démo) |
+| Terrain 3D | GeoTIFF simplifié / grille de points | quantized-mesh | **quantized-mesh comme cible** (interop Cesium/QGIS/ArcGIS — QGIS lit déjà le QM d'AGI) **+** lecteur GeoTIFF/grille de points comme **source** pour générer du QM local |
+| Place du style | Phase 6 (après formats) | Phase 2 (avant UX) | **Après le moteur de tuiles, avant l'app 2D** : le gestionnaire de couches et la recherche ont besoin du modèle de couche (P6 fusion) |
+| R-tree | Tôt (P3, après analyse) | Tard (P6) | **À l'issue des mesures P1** (ADR §29) : benchmark grille vs R-tree sur les 1541 communes, implémentation si goulot prouvé (P3 fusion) |
+| IndexedDB (cache disque) | Présent (manquait en v1) | Absent | **Intégré** (ADR §25 « Cache », ADR-004 « Politique de cache mémoire/disque ») |
+| Format propriétaire vs PMTiles | PMTiles = distribution production | PMTiles = lecteur + format local de référence | **Compatible** (ADR §31) : PMTiles = données internationales/production **lues** ; format ATLAS natif = chemin optimisé **écrit** après P13 (mesures) |
+| Tests vs règle README « pas de tests » | P0.1 (ajouter les tests) | T0-5 (id.) | **Les deux accordés** : `tests/` ajouté, jamais chargé par `index.php` ; amendement README explicite (P0) |
+| CSP | « absente » (faux, §0.1) | « resserer unsafe-inline » | **Resserrer** la CSP existante (P∥) |
 
 ---
 
-## C. Protocoles & formats — la grille d'interopérabilité
+## 1. Ce qui existe déjà (synthèse vérifiée)
 
-| Famille | Format / protocole | Rôle | Moteurs de référence | Priorité ATLAS-DZ |
-|---|---|---|---|---|
-| Vectoriel texte | **GeoJSON** (RFC 7946) | échange, import | tous | ✅ **existant** (meilleur validateur du projet) |
-| Vectoriel binaire | **MVT** (Protobuf, sommets 14 bits) | tuiles vectorielles | MapLibre, QGIS, ArcGIS | ⭐ P1 (lecteur natif) |
-| Tuiles | **PMTiles** (1 fichier, range requests) | archive de pyramide | Protomaps, MapLibre, GDAL | ⭐ P1 (lecteur natif) — format local de référence |
-| Tuiles | MBTiles (SQLite) | archive legacy | tippecanoe | via conversion → PMTiles (pas de SQLite navigateur sans dépendance) |
-| Vectoriel | TopoJSON (topologie) | fichiers compacts | mapshaper | P5 (optionnel) |
-| Vectoriel | WKT / WKB | texte/binaire de géométrie | tous SIG | P5 (petit, utile aux tables d'État) |
-| Vectoriel | GeoPackage (GPKG, SQLite) | base locale | QGIS, ArcGIS | P7 (exigera WASM/sqlite natif — décision §G) |
-| 3D maillages | **glTF 2.0 / .glb** | modèles 3D | Cesium, ArcGIS, three.js | ⭐ P4 (decoder minimal) |
-| 3D tuiles | **3D Tiles 1.1** (tileset.json + glTF + `geometricError`) | villes, scènes massives | Cesium, ArcGIS | ⭐ P5 (client) |
-| Terrain | **quantized-mesh** (16 bits) | élévation tuilée | Cesium, QGIS, ArcGIS | ⭐ P4 (decoder natif, ~100 lignes) |
-| Raster | **XYZ / TMS** (tuiles PNG/JPEG) | basemaps | tous | P5 (trivial : grille d'images) |
-| Raster | **WMTS** (OGC, GetCapabilities) | tuiles institutionnelles | OpenLayers, ArcGIS, QGIS | P5 |
-| Raster | **WMS** (OGC, image à la demande) | legacy institutionnel | tous | P5 (overlay image) |
-| Raster | WCS / COG / GeoTIFF | couvertures, DEM | ArcGIS, deck.gl | P7 (optionnel) |
-| API REST | **OGC API – Features** (GeoJSON + bbox + CQL) | le remplaçant moderne de WFS | QGIS, pygeoapi, GeoServer | P5 (client simple) |
-| API REST | OGC API – Tiles | tuiles standards | QGIS (en cours) | P6 |
-| Catalogue | STAC | imagerie spatio-temporelle | satellite.gov | hors périmètre (suivi) |
-| 3D volumétrique | Point cloud (LAS/LAZ), voxels, Gaussian splat | LiDAR, sous-sol | ArcGIS | hors périmètre (suivi) |
-| Style | **Mapbox Style Spec v8** (JSON) | déclaration du rendu | MapLibre, QGIS (converti), ArcGIS | ⭐ P2 (sous-ensemble contrôlé) |
-| Style legacy | SLD, CartoCSS | WMS/Mapnik | GeoServer | P6 (lecture partielle, si besoin) |
-| Découverte | GetCapabilities (XML) / OGC API landing page (JSON) | découverte de services | tous | P5 |
+| Domaine | État réel (vérifié dans le code) |
+|---|---|
+| Projection | Web Mercator maison, clamp ±85,05°, roundtrip exact (testé) — conforme MapLibre/Mapbox |
+| Caméra 2D | `Camera` ≈ conceptuel du `Transform` MapLibre ; pan, zoom ancre, pinch, double-clic, `fitBounds` |
+| Index spatial | Grille uniforme + overflow + sérialisation/hydratation (transferable Worker) — **pas encore R-tree** (P3, conditionnel) |
+| Validation GeoJSON | `GeoJSONSource` strict/repair, réparation d'anneaux, promotion MultiPolygon, déduplication, limites, warnings agrégés — rigueur comparable à `geojson-rewind` + `geojson-validation` |
+| Topologie | `classifyPolygonRings` (confinement bbox + point-in-ring, type « polygonizer GEOS simplifié ») ; pas de topologie partagée TopoJSON (ADR §16, différé) |
+| Simplification | Douglas-Peucker itératif (`simplify.js`) — standard ; VW à ajouter (P11) |
+| Clipping | Sutherland-Hodgman + Cohen-Sutherland — standard |
+| Triangulation | Ear-clipping + détection d'axe dominant (faces 3D non planes) ; **trous non gérés côté GPU** (documenté) ; earcut à évaluer (P11, ADR-011) |
+| Rendu | Canvas2D (cache buffer décalé au pan), WebGL1, WebGL2 (**sommets quantisés Int16, indices Uint16/32**), WebGL2-3D, **WebGPU** — 5 backends interchangeables |
+| Qualité adaptative | Probes GPU réelles (pixel de sortie), profils low/med/high, `FpsMonitor` à hystérésis — rare dans un moteur cartographique custom |
+| Import | Worker + transfert ArrayBuffer, progression, annulation, fallback synchrone — proche de `WorkerTile` MapLibre |
+| Télémétrie | Journal v2 structuré BOOT→READ→DECODE→PARSE→PROJECT/INDEX→RENDER→FPS→HEAP, distributions p95/p99, export JSON pour agent IA |
+| Réseau | Aucun (contrainte assumée) ; CSP présente dans `index.php` (à resserer) |
 
-**Politique réseau** : le moteur reste **offline par conception** (fichier local ouvert, `File → URL.createObjectURL → range requests`). Chaque protocole distant est une **Source optionnée** activable (ex. `allowNetwork: true`) — l'« app d'État » fonctionne sans réseau et s'abonne aux services OGC quand il y en a.
+**Verdict commun aux deux analyses** : ce n'est pas « un lecteur GeoJSON de plus ». C'est un moteur vectoriel avec pipeline complet (parse → valider → réparer → projeter → indexer → simplifier → clipper → tesséliser → rendre), 5 backends, et une discipline d'architecture rare. La faiblesse est la **surface fonctionnelle** — cartographiée ci-dessous et dans l'ADR.
 
 ---
 
-## D. Gap fonctionnel complet (ce qu'il faut ajouter, comparé au marché)
+## 2. Comment fonctionnent les grands moteurs (synthèse comparative)
 
-Légende : ✅ = existe · ⚠️ = partiel · ❌ = manquant. Phases = roadmap §F.
+### 2.1 MapLibre GL JS / Mapbox GL JS — la référence 2D/3D WebGL
+Pipeline : fetch MVT (z/x/y) → **parse + layout dans les WebWorkers** (désérialisation PBF, création de **Buckets** par famille de couches avec vertex/index buffers prêts GPU) → upload une fois par tuile → par frame le **Painter** itère les couches du **style JSON** (Mapbox Style Spec v8 : `paint`/`layout` data-driven via expressions) en `gl.drawElements` [1][3][5]. Le 3D = même canvas : `pitch`/`bearing`, terrain quantized-mesh, `fill-extrusion`, sky. **PMTiles** = source locale de fait [6][7]. Labels : atlas glyphes SDF + collision temps réel.
+*Transposable* : tuile + style JSON = les deux abstractions qui déverrouillent tout ; le Bucket = ce que fait déjà `tessellate.js` via `styleKey` (à généraliser).
 
-### D.1 2D — données & rendu
+### 2.2 MVT (Mapbox Vector Tile)
+Protobuf, tuile = layers, features = commandes MoveTo/LineTo/ClosePath en coordonnées **locales quantifiées 0-4096**. C'est exactement la logique de quantification déjà présente dans les shaders 2D (`u_quantization`) et envisagée par l'ADR §10 ter. Alignement fort.
+
+### 2.3 Leaflet — la légèreté
+~42 Ko, DOM/SVG/Canvas2D, pas de WebGL, plugins. À 10 k features Canvas : **~15-20 FPS** ; zéro 3D [2][4]. *Leçons* : simplicité d'API publique ; le plafond DOM = ce que notre architecture GPU évite.
+
+### 2.4 QGIS + GDAL/OGR/GEOS + PostGIS
+Pile de référence : GDAL/OGR (~200 formats), GEOS (OGC Simple Features), index **R-tree STR-packed**, PostGIS/GiST. Vue 3D par **chunked entities** (LOD paginé), terrain DEM, lecture **quantized-mesh** AGI, extractum par attributs [8]. Couche MVT qui **lit le style Mapbox GL converti en QML** [9] — le Style Spec est devenu un format d'échange inter-applications. *Leçons* : modèle Renderer/Symbol ; quantized-mesh = terrain interopérable de facto ; LOD par chunks.
+
+### 2.5 OpenStreetMap (modèle de données, pas moteur)
+nodes/ways/relations + tags, `.osm.pbf`, API Overpass. Pertinent comme **source d'import** (Étape 5 ADR : GPX/KML/TopoJSON — PBF en option lointaine) et comme référence de la chaîne de production : `osm2pgsql/imposm → tippecanoe/Planetiler → MVT/MBTiles/PMTiles → tileserver-gl/martin` ; Protomaps publie le planétaire en PMTiles (~120 Go, z0-15) [16][17][18].
+
+### 2.6 ArcGIS / Esri
+**I3S** (Indexed 3D Scene, OGC 2016) et **3D Tiles** ; SDK JS : catalogue de **25+ types de couches** (IntegratedMesh3DTiles, Elevation, PointCloud, Voxel, GaussianSplat, WMTS, OGCFeature, KML, Parquet, GeoJSON…) ; **web scenes** = état de carte en JSON (basemap, couches, styles, popups) ; `hitTest()` unifié 2D/3D [15]. *Leçons* : chaque couche = classe (source, style, limites) ; formats 3D institutionnels = 3D Tiles + glTF + quantized-mesh ; état sérialisable = exigence « app d'État ».
+
+### 2.7 Cesium / 3D Tiles — le standard 3D massif
+Hiérarchie spatiale de tuiles glTF avec `geometricError` → **SSE en pixels** → raffinement au seuil (~16 px), `REPLACE`/`ADD` ; bounding volumes pour culling ; SSE fovéée, résolution progressive, **budget mémoire** avec déchargement hors vue [11][12][14]. Terrain quantized-mesh 16 bits [13]. *Leçon* : le SSE est l'unité de décision LOD (2D et 3D) — il devient notre métrique de certification.
+
+### 2.8 deck.gl / Kepler.gl
+Layers WebGL sur MapLibre, **picking GPU « color picking »** (ID 24 bits par pixel, hover pass) [19], instancing, 10 M+ points. *Leçon* : le picking couleur pour toute sélection en masse (P9).
+
+### 2.9 Indexation à grande échelle : R-tree / H3 / S2
+- **R-tree STR-packed** : référence pour géométries arbitraires (GEOS, PostGIS/GiST, **RBush** en JS) — remplaçant naturel de la grille quand la densité est inégale (Alger dense vs Sahara vide). **Priorité** (P3, conditionnelle aux mesures).
+- **H3 (Uber)** : hexagones hiérarchiques — agrégation/analytics (choroplèthes par commune), pas le rendu précis.
+- **S2 (Google)** : carrés sur cube — jointures à très grande échelle.
+*Arbitrage* : R-tree pour le moteur ; H3/S2 seulement si couche d'analyse (P11+, hors périmètre actuel).
+
+### 2.10 PMTiles — le format qui compte le plus pour ce cas d'usage
+Archive mono-fichier (v3), tuiles en ordre **Hilbert**, répertoire compressé, lecture par **HTTP Range Requests** — zéro serveur, hébergeable sur stockage statique, GDAL ≥ 3.8 natif, extraction régionale par CLI [7][18]. **C'est déjà la moitié de l'ADR §10 quinquies** (conteneur + index + lecture partielle) sans coût de conception — d'où P4 (lecteur) avant le format propriétaire (P13).
+
+---
+
+## 3. Protocoles & formats — grille d'interopérabilité
+
+| Famille | Format / protocole | Moteurs de référence | Phase |
+|---|---|---|---|
+| Vectoriel texte | **GeoJSON** (RFC 7946) — ✅ existant (meilleur validateur) | tous | — |
+| Vectoriel binaire | **MVT** (Protobuf, sommets 14 bits) | MapLibre, QGIS, ArcGIS | **P4** |
+| Tuiles | **PMTiles** (mono-fichier, range requests) | Protomaps, MapLibre, GDAL | **P4** — format de distribution local |
+| Tuiles | MBTiles (SQLite) | tippecanoe | convertir → PMTiles (pas de SQLite navigateur sans dépendance) |
+| Vectoriel | TopoJSON (topologie) / WKT / WKB / CSV-GeoCSV | mapshaper, SIG classiques | **P5** |
+| Traces | GPX / KML | tous | **P5** (ADR Étape 5) |
+| 3D maillages | **glTF 2.0 / .glb** | Cesium, ArcGIS, three.js | **P9** |
+| 3D tuiles | **3D Tiles 1.1** (tileset.json + glTF + geometricError) / I3S | Cesium, ArcGIS | **P10** |
+| Terrain | **quantized-mesh** (16 bits) / GeoTIFF / grille de points | Cesium, QGIS, ArcGIS | **P9** (QM cible, GeoTIFF source) |
+| Raster | **XYZ/TMS** (PNG/JPEG) | tous | P10 |
+| Raster OGC | **WMTS** (peut porter MVT, Testbed-13) / **WMS** (image à la demande) | OpenLayers, ArcGIS, QGIS | P10 |
+| Raster avancé | WCS / COG | ArcGIS, deck.gl | hors périmètre (suivi) |
+| API REST | **OGC API – Features** (GeoJSON+bbox+CQL2, successeur de WFS) / OGC API – Tiles | QGIS, pygeoapi, GeoServer | P10 |
+| Découverte | GetCapabilities (XML) / landing page JSON | tous | P10 |
+| Catalogue | STAC | satellite | hors périmètre |
+| 3D volumétrique | point cloud LAS/LAZ, voxels, Gaussian splat | ArcGIS | hors périmètre |
+| Style | **Mapbox Style Spec v8** (sous-ensemble contrôlé — ADR-013) | MapLibre, QGIS, ArcGIS | **P6** |
+| Style legacy | SLD, CartoCSS | GeoServer, Mapnik | hors périmètre |
+
+**Politique réseau (ADR-015)** : offline par conception (fichier local → `File` → `URL.createObjectURL` → range requests). Chaque service distant = Source optionnée (`allowNetwork: true`) avec retry/backoff. L'app d'État fonctionne sans réseau et consomme les OGC quand ils existent.
+
+---
+
+## 4. Gap fonctionnel complet (ce qu'il faut ajouter)
+
+Légende : ✅ = existe · ⚠️ = partiel · ❌ = manquant. (Tableaux fusionnés des deux analyses.)
+
+### 4.1 2D — données & rendu
 
 | Fonctionnalité | MapLibre | QGIS | ArcGIS | ATLAS-DZ | Phase |
 |---|---|---|---|---|---|
-| Pyramide de tuiles z/x/y (chargement par viewport) | ✅ | ✅ | ✅ | ❌ | **P1** |
-| Décodage MVT | ✅ | ✅ | ✅ | ❌ | **P1** |
-| Lecture PMTiles (fichier local) | ✅ | ⚠️ | ⚠️ | ❌ | **P1** |
-| Cache de tuiles LRU + priorité par zoom | ✅ | ✅ | ✅ | ❌ (cache 2D partiel) | **P1** |
-| Style JSON déclaratif (sources/layers) | ✅ | ⚠️ (converti) | ✅ (web map) | ⚠️ (options JS impératives) | **P2** |
-| Expressions data-driven (zoom, `get`, `match`) | ✅ | ✅ | ✅ | ❌ (styles codés `scene.js`) | **P2** |
-| Calques : fill, line, circle, symbol, raster, heatmap, hillshade | ✅ | ✅ | ✅ | ⚠️ (fill/line/circle manuels) | **P2** |
-| Labels : atlas glyphes, collision, halo | ✅ | ✅ | ✅ | ⚠️ (texte Canvas brut, densité) | **P2** |
-| Tuiles raster XYZ/TMS | ✅ | ✅ | ✅ | ❌ | **P5** |
-| Rotation `bearing` + interpolation de style au zoom | ✅ | ❌ | ✅ | ❌ | P3 |
-| Animations `flyTo` / transitions fluides | ✅ | ❌ | ✅ | ❌ (saut direct) | P3 |
-| Scale bar, nord, fond de carte commutable | ✅ | ✅ | ✅ | ❌ | P3 |
-| Geolocation + bouton recentrer | ✅ | ✅ | ✅ | ❌ (recentrage seul) | P3 |
-| Recherche / géocodage local | ✅ | ✅ | ✅ | ❌ | P3 |
-| Export PNG / SVG / GeoJSON de la vue | ⚠️ | ✅ | ✅ | ❌ (export télémétrie seul) | P3 |
-| État de la carte sérialisable (partage de vue) | ✅ | ✅ (web map) | ✅ (web scene) | ❌ | P3 |
-| Feature state (surbrillance persistante) | ✅ | ✅ | ✅ | ❌ | P4 |
-| Clustering / heatmap / density | ✅ | ⚠️ | ✅ | ❌ (hors périmètre assumé) | P7 (si demandé) |
-| Simplification Visvalingam–Whyatt (complément DP) | ✅ (MVT) | ✅ | ✅ | ⚠️ (DP seul) | **P6** |
-| Instancing points (1 draw call / N points) | ✅ | ✅ | ✅ | ❌ (N arcs canvas / quantifié GL) | **P6** |
+| `TileManager`/`TileSource`/`TileCache`/`Scheduler` (théorisés ADR §13) | ✅ | ✅ | ✅ | ❌ | **P4** |
+| Tuile **virtuelle** depuis GeoJSON monolithique (Mode A, ADR §14) | n/a (toujours tuilé) | ✅ | ✅ | ❌ | **P4** |
+| Décodage MVT | ✅ | ✅ | ✅ | ❌ | **P4** |
+| Lecture PMTiles | ✅ | ⚠️ | ⚠️ | ❌ | **P4** |
+| Cache tuiles LRU mémoire **+ disque (IndexedDB)** (ADR §25) | ✅ | ✅ | ✅ | ⚠️ (cache 2D partiel) | **P4** |
+| Annulation de tuiles hors viewport, priorité distance centre | ✅ | ✅ | ✅ | ❌ (annulation import seulement) | **P4** |
+| Style JSON déclaratif (layers, paint, layout, filter, min/maxzoom) | ✅ | ⚠️ (converti) | ✅ (web map) | ⚠️ (`styleFor` codé dans `scene.js`) | **P6** |
+| Expressions data-driven (`get`, `match`, `step`, `interpolate` zoom) | ✅ | ✅ | ✅ | ❌ | **P6** |
+| Calques : fill, line, circle, symbol, raster, (heatmap, hillshade) | ✅ | ✅ | ✅ | ⚠️ (fill/line/circle manuels) | **P6** |
+| Labels : centroïdes polygones, le long des lignes, anti-collision, glyphes SDF | ✅ | ✅ | ✅ | ⚠️ (texte Canvas points seul, espacement vertical simple) | **P7** |
+| Tuiles raster XYZ/TMS | ✅ | ✅ | ✅ | ❌ | P10 |
+| Rotation `bearing`, animation `flyTo` | ✅ | ❌ | ✅ | ❌ | P8 |
+| Scale bar, nord, geolocation, coordonnées **GRG 29/30/31 (DGSN)** + WGS84 | ✅ | ✅ | ✅ | ❌ (recentrage seul) | P8 |
+| Recherche / géocodage local (toponymes) | ✅ | ✅ | ✅ | ❌ | P8 |
+| Export PNG / GeoJSON vue / **état de carte sérialisable** (partage de vue) | ⚠️ | ✅ | ✅ (web scene) | ❌ | P8 |
+| i18n **FR / AR (RTL) / EN** + clavier/ARIA | exigence | ✅ | ✅ | ❌ (FR seul, ARIA partiel) | P8 |
+| Feature state, clustering, heatmap | ✅ | ⚠️ | ✅ | ❌ | P11+ (si demandé) |
+| Simplification Visvalingam–Whyatt (complément DP) | ✅ (MVT) | ✅ | ✅ | ⚠️ (DP seul) | P11 |
+| Instancing points (1 draw call / N) | ✅ | ✅ | ✅ | ❌ | P11 |
+| **Analyse géométrique** : Haversine, aire géodésique, longueur, centroïde, bearing, PIP public | ✅ (Turf) | ✅ (GEOS) | ✅ | ❌ (ADR §20, Étape 2) | **P2** |
+| Index R-tree STR (vs grille) | n/a | ✅ (GEOS) | ✅ (GiST) | ⚠️ (grille seule) | **P3** |
 
-### D.2 3D — du modèle orbital à la vraie carte 3D
+### 4.2 3D — de l'orbiteur à la vraie carte 3D
 
 | Fonctionnalité | MapLibre | Cesium | QGIS | ArcGIS | ATLAS-DZ | Phase |
 |---|---|---|---|---|---|---|
-| Pitch/bearing sur la carte Mercator (2D→3D continu) | ✅ | ✅ | ⚠️ | ✅ | ❌ (3D = orbiteur séparé) | **P4** |
-| fill-extrusion (bâtiments : polygone + hauteur) | ✅ | ✅ | ✅ | ✅ | ❌ | **P4** |
-| Terrain 3D quantized-mesh (shading, ombrage) | ✅ | ✅ | ✅ | ✅ | ❌ (TIN import seulement) | **P4** |
-| Picking 3D GPU (color picking 1 pixel) | ✅ | ✅ | ✅ | ✅ (`hitTest`) | ❌ (3D non cliquable) | **P4** |
-| Ciel / soleil / brouillard / ambiance | ✅ | ✅ | ✅ | ✅ | ❌ | P4 |
-| Modèles glTF/.glb (monuments, équipements) | ⚠️ (deck.gl) | ✅ | ✅ | ✅ | ❌ (PolyhedralSurface seul) | **P4** |
-| 3D Tiles (tileset.json, LOD SSE, culling) | ⚠️ | ✅ | ⚠️ | ✅ | ❌ | **P5** |
-| LOD par screen-space error (raffinement) | ⚠️ | ✅ (fovéé, progressive) | ✅ (chunks) | ✅ | ❌ | **P6** |
-| Mesures 3D (distance surfacique, profil d'altitude) | ⚠️ | ✅ | ✅ | ✅ | ❌ | P7 |
-| Ombres / PBR | ⚠️ | ✅ | ✅ | ✅ | ❌ | P7 (lux) |
+| Pitch/bearing sur Mercator (2D↔3D continu) | ✅ | ✅ | ⚠️ | ✅ | ❌ (3D = orbiteur séparé) | **P9** |
+| fill-extrusion (polygone + hauteur) | ✅ | ✅ | ✅ (extractum) | ✅ | ❌ | **P9** |
+| Terrain 3D quantized-mesh (+ GeoTIFF/points en source) | ✅ | ✅ | ✅ | ✅ | ❌ (TIN import seul) | **P9** |
+| **Trous dans les faces triangulées** (documenté `tessellate.js`) | ✅ | ✅ | ✅ | ✅ | ❌ | **P9** |
+| Picking 3D (color picking GPU ; ray-cast CPU en fallback) | ✅ | ✅ | ✅ | ✅ (`hitTest`) | ❌ (3D non cliquable) | **P9** |
+| Modèles glTF/.glb géoréférencés | ⚠️ (deck.gl) | ✅ | ✅ | ✅ | ❌ | **P9** |
+| Ciel / soleil (heure/latitude) / brouillard | ✅ | ✅ | ✅ | ✅ | ❌ | P9 |
+| LOD 3D par SSE / tuilage 3D (3D Tiles, I3S) | ⚠️ | ✅ (fovéée) | ✅ (chunks) | ✅ | ❌ | P10/P11 |
+| Mesures 3D (distance surfacique, profil d'altitude) | ⚠️ | ✅ | ✅ | ✅ | ❌ | P11+ |
+| Ombres / PBR | ⚠️ | ✅ | ✅ | ✅ | ❌ | P11+ (lux) |
 
-### D.3 Application (ce qui fait « app d'État »)
+### 4.3 Application, données, industrialisation
 
 | Fonctionnalité | Réf. | ATLAS-DZ | Phase |
 |---|---|---|---|
-| Gestionnaire de couches (ajouter/reordonner/visionner) | tous | ⚠️ (7 toggles fixes) | **P3** |
-| Presets de style officiels (thème « administration » : Wilayas, routes, points d'eau) | ArcGIS web map | ❌ | P2/P3 |
-| Multilingue FR / **AR (RTL)** / EN | exigence locale | ❌ (FR seul) | **P3** |
-| Accessibilité clavier + ARIA complet | exigence publique | ⚠️ (ARIA partiel) | P3 |
-| Services OGC institutionnels (ANRB, AND, portails wilayas) | QGIS/ArcGIS OGC | ❌ | **P5** |
-| Import multi-formats (GeoJSON ✅, + MVT/PMTiles/WKT/CSV/GeoCSV) | ArcGIS (20+ couches) | ⚠️ (GeoJSON seul) | P1/P5 |
-| Édition de géométrie (déplacer un sommet, dessiner) | QGIS, ArcGIS Edit | ❌ | P7 |
-| Dimension temporelle (dates dans les features, timeline) | Kepler.gl, Cesium | ❌ | P7 |
-| Impression / rapport officiel (plan A4, légende, échelle, attribution) | QGIS Print, ArcGIS | ❌ | P7 |
-| Packaging distribution (1 dossier, zéro build) | contrainte projet | ✅ (déjà) | maintenu |
+| Gestionnaire de couches (ajouter/reordonner/visionner, persisté) | tous | ⚠️ (7 toggles fixes) | **P8** |
+| Presets de style officiels (admin : wilayas/routes/eau ; terrain) | ArcGIS web map | ❌ | P6 |
+| **Attribution/provenance** par source (provider, license, checksum, version) (ADR §35) | ArcGIS, QGIS | ❌ | **P12** |
+| **Versionnement de schéma** importé (rejet explicite) (ADR §36) | ArcGIS | ❌ | **P12** |
+| Import multi-formats (GeoJSON ✅ + GPX, KML, TopoJSON, WKT/CSV) | ArcGIS (20+) | ⚠️ | P5 |
+| Services OGC institutionnels (WMTS/WMS/OGC API — cadastre, ANRB, AND, portails wilayas) | QGIS/ArcGIS | ❌ | **P10** |
+| Édition géométrie (nœuds, snapping, undo/redo) | QGIS, ArcGIS | ❌ | **P14** (ADR-008) |
+| Temporel, clustering, rapport officiel, impression | Kepler/QGIS Print | ❌ | P11+ (à la demande) |
+| **Tests automatisés** (aucun aujourd'hui ; README à amender) | tous | ❌ | **P0** |
+| **CI/CD**, lint, docs API (JSDoc), matrice navigateur/backend | tous | ❌ | **P0/P∥** |
+| Génération de tuiles locale (équivalent tippecanoe pour les 1541 communes) | OSM stack | ❌ | **hors runtime** (outillage de production, §8) |
 
 ---
 
-## E. Blueprint — la bonne façon de coder le moteur (et comment l'appliquer ici)
+## 5. Blueprint — la bonne façon de coder le moteur
 
-### E.1 Les 7 couches du moteur cible
+### 5.1 Les 7 couches du moteur cible
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│  7. UI / App        (panneaux, style spec, i18n, a11y)      │
-│  6. Interaction     (navigation, picking GPU, zoom)         │
-│  5. Rendu           (Canvas2D / WebGL2 / WebGPU + scheduler)│
+│  7. UI / App        (panneaux, style spec, i18n FR/AR/EN)   │
+│  6. Interaction     (navigation, picking GPU, clavier)      │
+│  5. Rendu           (Canvas2D / WebGL1 / WebGL2 / 3D / WebGPU)│
 │  4. Layout          (Buckets : features → buffers GPU,      │
 │                      simplif., clipping, quantification)    │
-│  3. Modèles         (Camera, Tile, Bucket, Feature, Style)  │
+│  3. Modèles         (Camera, Tile, Bucket, Feature, Style,  │
+│                      analysis)                               │
 │  2. Sources         (GeoJSON, PMTiles, MVT, XYZ, WMTS,      │
-│                      OGC API, glTF, quantized-mesh)         │
+│                      WMS, OGC API, glTF, quantized-mesh,    │
+│                      GPX/KML/TopoJSON)                       │
 │  1. Cœur            (projection, bbox, index, erreurs,      │
 │                      workers, télémétrie)                    │
 └─────────────────────────────────────────────────────────────┘
 ```
 
-### E.2 Les contrats (interfaces) à fixer d'abord — ils figent l'architecture
+### 5.2 Contrats à figer d'abord
 
 ```js
-// 1. Source : « d'où viennent les données »
+// Source — « d'où viennent les données »
 interface Source {
   id: string;
-  type: 'geojson' | 'pmtiles' | 'mvt' | 'xyz-raster' | 'wmts' | 'ogc-features' | 'gltf' | 'terrain-qm';
+  type: 'geojson'|'pmtiles'|'mvt'|'xyz-raster'|'wmts'|'wms'|'ogc-features'|'gltf'|'terrain-qm'|'gpx'|'kml'|'topojson';
   capabilities: { offline: boolean, network: boolean, layers: string[] };
-  fetchTile(z, x, y): Promise<Uint8Array | null>;      // tuiles
-  fetchGeometry(bounds, opts): Promise<FeatureCollection>; // plein
+  fetchTile(z, x, y): Promise<Uint8Array | null>;
+  fetchGeometry(bounds, opts): Promise<FeatureCollection>;
 }
-
-// 2. Bucket : le produit du layout (le modèle MapLibre)
-interface Bucket {
-  kind: 'fill' | 'line' | 'circle' | 'symbol' | 'extrusion' | 'terrain';
-  vertexArray: Float32Array;      // déjà quantisé
-  indexArray: Uint32Array;
-  featureIds: Uint32Array;        // pour le picking couleur
-  layerIds: string[];
-}
-
-// 3. Style : le JSON déclaratif (sous-ensemble Style Spec v8, §G-ADR-005)
-interface AtlasStyle { version: 1; sources: {...}; layers: [
-  { id, type, source, 'source-layer'?, filter?, layout?, paint? } ] }
-
-// 4. Renderer : le contrat déjà existant (initialize/resize/render/destroy)
-//    + extension : renderBuckets(buckets, styleRes) — un draw call par bucket
-// 5. Picker : { pick(x, y): { layerId, featureId, depth } }  (GPU en P4, CPU en attendant)
-// 6. Telemetry : v2 existant + SSE + hit-rate cache + draw calls
+// Bucket — produit du layout (modèle MapLibre, déjà amorcé par styleKey/tessellate.js)
+interface Bucket { kind, vertexArray /* quantisé */, indexArray, featureIds /* picking */, layerIds }
+// Style — JSON déclaratif (sous-ensemble Style Spec v8 — ADR-013)
+interface AtlasStyle { version: 1; sources: {...}; layers: [{ id, type, source, filter?, layout?, paint?, minzoom?, maxzoom? }] }
+// Renderer — contrat existant (initialize/resize/render/destroy) + renderBuckets
+// Picker — { pick(x,y): { layerId, featureId } } (GPU P9, CPU en attendant)
+// Analysis — Haversine, aire, longueur, centroïde, bearing, PIP (P2)
+// Telemetry — v2 + SSE + hit-rate cache + draw calls
 ```
 
-### E.3 Mapping sur le code existant (on ne recrée rien)
+### 5.3 Mapping sur le code existant (on ne recrée rien)
 
-| Cible | Ce qui existe déjà à réutiliser |
+| Cible | Réutilisation |
 |---|---|
-| Cœur (L1) | `geo-engine/core/*` (projection, bbox, camera, errors), `spatial/grid-index.js`, `workers/*`, `telemetry.js` |
-| Sources (L2) | `plugins/geojson/*` (déjà un Source complet avec Worker) → servir de **template** pour `pmtiles-source.js`, `mvt-decoder.js`, `xyz-raster-source.js` |
-| Modèles (L3) | `ProjectedFeatureCache` → évoluer vers `TileCache` ; `camera.js` → ajouter `pitch`/`bearing` en P4 |
-| Layout (L4) | `scene.js#buildScene` (simplification, clipping, culling) + `tessellate.js` + `projected-cache.js` → se spécialiser en « builders de buckets » par couche ; `simplify.js` (DP) → + `simplify-vw.js` en P6 |
-| Rendu (L5) | `plugins/canvas/*`, `render/webgl1|webgl2|webgpu/*` → ajouter le pass buckets + picking couleur |
-| Interaction (L6) | `plugins/interaction/*` (pinch déjà fait en 2D) → + orbite tactile, clavier |
-| UI (L7) | `app/views/map.php`, `app.js` → refonte panneaux selon les phases |
+| Cœur (L1) | `geo-engine/core/*`, `spatial/grid-index.js` (+ R-tree P3), `workers/*`, `telemetry.js` |
+| Sources (L2) | `plugins/geojson/*` = **template** pour pmtiles/mvt/xyz/wmts/ogc/gltf/qm |
+| Modèles (L3) | `ProjectedFeatureCache` → + `TileCache` (P4) ; `camera.js` → + pitch/bearing (P9) ; `analysis/` (P2) |
+| Layout (L4) | `scene.js#buildScene` + `tessellate.js` (`styleKey` déjà là) → builders de buckets ; `simplify-vw.js` (P11) |
+| Rendu (L5) | 5 backends existants → + pass buckets + picking couleur |
+| Interaction (L6) | `plugins/interaction/*` (pinch OK) → + orbite tactile, clavier (P8) |
+| UI (L7) | `app/views/map.php`, `app.js` → refonte par phase |
 
-### E.4 Règle « zéro dépendance » appliquée aux algorithmes (à décider en ADR-003)
+### 5.4 Zéro dépendance : politique des algorithmes (ADR-011)
 
-| Algorithme | Taille estimée | Option A : porter natif | Option B : vendoriser (fichier permissif) |
-|---|---|---|---|
-| Décodage PBF (MVT) | ~200-300 l. | ✅ faisable (protocole binaire simple) | `pbf.js` (BSD) |
-| Lecteur PMTiles (header + index + range) | ~250 l. | ✅ faisable (format documenté, pas de compression requise si `zstd off`) | `pmtiles.js` (MIT) |
-| earcut (triangulation polygonale, O(n log n)) | ~500 l. | ⚠️ possible mais long | `earcut` (ISC) — recommandé |
-| Visvalingam–Whyatt pondéré (min-heap) | ~150 l. | ✅ | — |
-| geojson-vt (découpage GeoJSON → tuiles) | ~500 l. | ⚠️ | ISC — recommandé si on veut du GeoJSON tuilé sans MVT |
-| GL decoders (glTF 2.0) | ~300 l. (buffers + accès + mat4) | ✅ possible pour .glb binaire | — |
-| quantized-mesh decode | ~100 l. | ✅ | — |
-| Glyphes (mesure texte → atlas) | ~200 l. | ✅ (Canvas `measureText` + texture) | — |
+| Algorithme | Taille | Décision recommandée |
+|---|---|---|
+| PBF/MVT | ~200-300 l. | porter natif (ou `pbf.js` BSD) |
+| PMTiles | ~250 l. | porter natif (spec documentée, sans zstd) |
+| R-tree STR | ~250-400 l. | porter natif, **RBush comme référence de tests** (ADR §29 l'autorise) |
+| earcut | ~500 l. | vendoriser (ISC) — le ear-clipping actuel est O(n²) gardé par `guard` |
+| VW pondéré (min-heap) | ~150 l. | porter natif |
+| quantized-mesh decode | ~100 l. | porter natif |
+| glTF 2.0 minimal (.glb) | ~300 l. | porter natif (buffers + accès + mat4) |
+| Glyphes (mesure Canvas → atlas) | ~200 l. | porter natif |
 
 ---
 
-## F. Roadmap en phases — « codable mode agent IA »
+## 6. Roadmap fusionnée — mode agent IA
 
-### Règles du mode agent (à afficher dans chaque session de travail)
+**Règles du mode agent** : 1 tâche = 1 commit atomique (≤ ~400 lignes de diff, `P#-T# : description`) ; fichiers cibles + critères d'acceptation testables + dépendances ; aucune phase sans la précédente verte ; mise à jour README/docs à chaque flux modifié ; budget = 1 session d'agent par tâche.
 
-1. **1 tâche = 1 commit atomique** (1 objectif, ≤ ~400 lignes de diff, nommage `P#-T# : description`).
-2. Chaque tâche a : **fichiers cibles**, **critères d'acceptation vérifiables** (test `node --test` ou scénario e2e écrit avant le code), **dépendances** explicites.
-3. **Aucune phase ne démarre tant que la précédente n'est pas verte** (tous les tests passent, CI OK).
-4. Toute tâche qui touche un flux existant met à jour `README.md` / `docs/README.md` (règle de maintenance du projet).
-5. Les algorithmes de §E.4 suivent la décision ADR-003 (porter vs vendoriser) — fixer AVANT la P1.
-6. Budget cible par tâche : **une session d'agent** ; au-delà, la tâche est découpée.
-
-### Phase 0 — Socle & stabilité (≈ 6 sessions) — *prérequis de tout*
-
-> But : le moteur passe ses propres tests et les P0 du TECH-REPORT-001 sont corrigés.
+### Phase 0 — Durcissement du socle (≈ 6 sessions) — *ADR Étape 0*
 
 | Tâche | Fichiers | Acceptation |
 |---|---|---|
-| **T0-1** Correctif re-typage Polygon→MultiPolygon (bug P0-1) + test de régression | `plugins/geojson/geojson-source.js`, `tests/` | Feature « Polygon » profondeur 4 → `MultiPolygon` typé ; import worker OK |
-| **T0-2** Jeu de données unique : imports 3D en AUTO et en 3D conservés (P0-2/P0-3) | `assets/js/app.js` | Scénarios : import 3D en AUTO → données rendues (pas la pyramide) ; import en 3D → retour 2D → données importées présentes |
-| **T0-3** WebGPU `device.lost` → repli WebGL2 3D → Canvas2D (P0-4) | `webgpu3d-renderer.js`, `app.js` | Perte simulée → `#backend-status` bascule, carte reste visible |
-| **T0-4** Plafond du buffer cache 2D (140 Mpx) (P0-5) | `canvas-renderer.js` | 4K+dpr2 : buffer ≤ 140 Mpx (mesuré en télémétrie) |
-| **T0-5** Suite `node --test` : projection, validation GeoJSON, bbox, index grille, triangulation, winding, clip | `tests/*.test.js` | ≥ 40 assertions vertes, 0 dépendance |
-| **T0-6** CI GitHub Actions (`node --check` + `node --test` + aperçu statique) | `.github/workflows/ci.yml` | CI verte sur chaque push |
+| **P0-1** Correctif re-typage Polygon→MultiPolygon (bug TECH-REPORT P0-1) + test | `plugins/geojson/geojson-source.js`, `tests/` | Feature profondeur 4 → `MultiPolygon` typé ; import OK |
+| **P0-2** Jeu de données unique 2D/3D (bugs P0-2/P0-3) | `assets/js/app.js` | Import 3D en AUTO → données rendues (pas la pyramide) ; import en 3D → retour 2D conservé |
+| **P0-3** WebGPU `device.lost` → repli WebGL2 3D → Canvas2D | `webgpu3d-renderer.js`, `app.js` | Perte simulée → repli visible, carte visible |
+| **P0-4** Plafond buffer cache 2D (140 Mpx) | `canvas-renderer.js` | 4K+dpr2 : buffer plafonné (télémétrie) |
+| **P0-5** Suite `node --test` (projection, validation, bbox, index, triangulation, winding, clip, simplification) + **amendement README** (`tests/` jamais chargé par le runtime — compatible « zéro dépendance runtime ») | `tests/*.test.js`, `README.md` | ≥ 40 assertions vertes |
+| **P0-6** CI GitHub Actions (`node --check` + `node --test` + aperçu) + matrice navigateur/backend dans `docs/README.md` | `.github/workflows/ci.yml` | CI verte sur chaque push |
+| **P0-7** Resserrer la CSP existante (retirer `'unsafe-inline'`, aucun script inline) | `index.php` | CSP stricte, app intacte (e2e) |
 
-**Sortie de phase** : CI verte, bugs P0 clos, `TECH-REPORT-001 §1.3` entièrement épinglé.
+### Phase 1 — Certification sur données réelles (≈ 4 sessions) — *ADR Étape 1 + 7, §31 bis*
 
-### Phase 1 — Moteur de tuiles (≈ 8-10 sessions) — *pilier 1*
+> **Le dataset de l'ADR : les 1541 communes algériennes.** Tout le reste en dépend.
 
-> But : charger et afficher une **pyramide de tuiles** (PMTiles/MVT) au lieu d'un catalogue en mémoire.
-
-| Tâche | Fichiers | Acceptation |
-|---|---|---|
-| **T1-1** Pyramide : maths tuile ↔ bornes Mercator (tile matrix, super-tuiles, z0–z22) | `geo-engine/core/tile.js` + tests | Roundtrip z/x/y ↔ bbox exact ; tests de coins et équateurs |
-| **T1-2** `TileCache` LRU (taille par quality tier, eviction, priorité z) | `geo-engine/spatial/tile-cache.js` | LRU testé : capacité, éviction, hit-rate mesurée en télémétrie |
-| **T1-3** Décodeur **MVT natif** (PBF minimal + spécification Mapbox : layers, features, tags, sommets delta/14 bits) | `plugins/mvt/mvt-decoder.js` + tests golden (tuiles réelles) | 3 tuiles MVT de référence décodées identiques au décodeur de référence (golden) |
-| **T1-4** Lecteur **PMTiles natif** (header, index binaire, `fetch` par range sur `Blob`/URL locale, décompression optionnelle off) | `plugins/pmtiles/pmtiles-source.js` + tests | PMTiles régional (extrait Algérie z0–z14) lu 100 % local, `fetchTile` correct |
-| **T1-5** `PMTilesSource` → `TileSource` + Worker (parse MVT hors thread, transfert `ArrayBuffer`) | `plugins/pmtiles/pmtiles-worker.{js,client.js}` | 50 tuiles parallèles sans bloquer le thread (frame p95 < 16 ms pendant zoom) |
-| **T1-6** Rendu 2D des tuiles vectorielles (clip par tuile, quantification déjà en place, fallback canvas) | `scene.js`, `plugins/canvas/*`, `render/webgl1|2/*` | Tuiles MVT affichées 2D à z4 (région) — ciselé, sans fissures inter-tuiles (test golden d'écran) |
-| **T1-7** Culling & chargement proactif (viewport + 1 anneau, priorité centre) | `app.js`, `tile-cache.js` | Pan rapide : 0 tuile manquante visible (test e2e « pan stress ») |
-
-**Sortie de phase** : « Ouvre un PMTiles → carte MVT interactive 60 fps » — la démo qui change tout.
-
-### Phase 2 — Système de style déclaratif (≈ 8 sessions) — *pilier 2*
-
-> But : séparer données et cartographie ; le Style JSON devient la source de vérité visuelle.
-
-| Tâche | Fichiers | Acceptation |
-|---|---|---|
-| **T2-1** `AtlasStyle` v1 : sources + 6 couches (background, fill, line, circle, symbol, raster) ; validation du JSON | `geo-engine/style/*.js` + tests | Style minimal valide/rejeté avec messages par chemin (même rigueur que GeoJSONSource) |
-| **T2-2** Moteur d'expressions minimal : `get`, `literal`, `step`, `interpolate` (zoom/propriété), `match` | `geo-engine/style/expressions.js` + tests | Résolveur testé : 20 expressions de référence → valeurs exactes |
-| **T2-3** Résolution style → `Bucket` par couche (remplace `styleFor()` codé) | `scene.js` → `layout/` | Mêmes rendu qu'avant sur le style démo (golden d'écran) MAIS piloté par JSON |
-| **T2-4** Moteur de labels : atlas glyphes (Canvas → texture), halo, **collision**, densité par zoom | `layout/labels.js`, renderers | 500 labels : pas de superposition (test), halo lisible sur fond clair/sombre (golden) |
-| **T2-5** Couche raster (texture dans le pass buckets, opacity/blur) | renderers | Tuile PNG (XYZ, même API) affichée avec interpolation zoom |
-| **T2-6** 2 presets de style officiels (thème « admin » FR : Wilayas + routes ; thème « terrain ») | `data/styles/*.json` | Bascule de style à chaud, 0 rechargement de données |
-
-**Sortie de phase** : changer l'apparence = changer un JSON, pas du code.
-
-### Phase 3 — Application 2D de niveau service public (≈ 8 sessions) — *l'« app d'État »*
-
-| Tâche | Fichiers | Acceptation |
-|---|---|---|
-| **T3-1** Gestionnaire de couches (ajouter/reordonner/masquer, persisté) | `app/` | 3 sources (PMTiles + GeoJSON + raster) simultanées, ordre respecté |
-| **T3-2** `flyTo` + transitions (easing, durée, survol) | `camera.js` | Vol 2 000 km → ville en < 2 s, 60 fps, annulable au geste |
-| **T3-3** i18n **FR / AR (RTL) / EN** : UI + labels (polices, mirroring) | `app/`, `assets/` | Page en AR : RTL complet, pas de texte inversé (test e2i18n) |
-| **T3-4** Barre d'échelle, nord, geolocation, coordonées GRG (UTM 26N) + WGS84 | `app/` | Échelle correcte à z4/z10 (test), UTM 26N exact (golden) |
-| **T3-5** Recherche : index local de toponymes (features `kind=city`) + bbox | `app/` | « Constantine » → vol + encadré, < 100 ms |
-| **T3-6** Export PNG / GeoJSON de la vue / **partage d'état** (URL ou JSON « web map ») | `app/` | Vue exportée ré-ouverte à l'identique (test aller-retour) |
-| **T3-7** Accessibilité clavier (pan flèches, zoom +/−, focus couche, ARIA) | `app/` | Parcours complet clavier (test e2e) |
-
-**Sortie de phase** : un opérateur municipal peut utiliser l'app sans formation.
-
-### Phase 4 — Vrai 3D cartographique (≈ 10 sessions) — *pilier 3*
-
-> But : passer de l'orbiteur de modèle à **la carte en perspective** (pitch/bearing) avec terrain et bâtiments.
-
-| Tâche | Fichiers | Acceptation |
-|---|---|---|
-| **T4-1** Caméra 3D sur Mercator : `pitch` 0–85°, `bearing`, projection perspective, passage continu 2D↔3D | `core/camera.js` | pitch 45° : la grille reste stable (golden), 0 pop au pivotement |
-| **T4-2** **fill-extrusion** : polygones + `height` (données ou expression) → murs + toits | `layout/extrusion.js`, renderers | 1 000 bâtiments : 60 fps (mesuré), ombres simples (2 passes) |
-| **T4-3** **Terrain quantized-mesh** : décodeur 16 bits + shading par pente | `plugins/terrain/qm-decoder.js`, renderers | MNT d'une wilaya (QM ou généré) rendu en perspective, pente visible (golden) |
-| **T4-4** **Picking GPU** (color picking 1 pixel, ID par feature, 2D + 3D) | renderers (pass picking) | Clic sur bâtiment à z15 → inspecteur exact, < 8 ms (100 k objets) |
-| **T4-5** Ciel, soleil (positionheure/latitude), brouillard de distance | shader | Snapshot jour/crépuscule (golden), 0 impact frame |
-| **T4-6** **glTF minimal** (.glb binaire : buffers + mesh + mat4) → placement géoréférencé | `plugins/gltf/gltf-decoder.js` + tests | 1 monument (.glb) posé au bon GPS, LOD distance |
-
-**Sortie de phase** : « Constantine en 3D » — relief, bâti, monument, cliquable.
-
-### Phase 5 — Interopérabilité OGC & institutionnelle (≈ 8 sessions) — *pilier 4*
-
-| Tâche | Fichiers | Acceptation |
-|---|---|---|
-| **T5-1** **OGC API – Features** : client REST (bbox, limit, CQL2 basique) → Source | `plugins/ogc/ogc-features-source.js` | 2 portails publics (test) : features dans la carte, hors-ligne = désactivé proprement |
-| **T5-2** Tuiles raster **XYZ/TMS** + cache (réutilise T1-2) | `plugins/raster/xyz-source.js` | Basemap OSM/IGN (si réseau) ou fichier local : tuiles correctes aux bords |
-| **T5-3** **WMTS** : GetCapabilities (XML) → styles/tiling scheme → tuiles | `plugins/ogc/wmts-source.js` | 1 service WMTS réel (ex. AND/ANRB s'il existe, sinon WMTS public) affiché |
-| **T5-4** **WMS** : overlay image à la demande (bbox à la vue) | `plugins/ogc/wms-source.js` | 1 service WMS réel affiché, cache des dernières vues |
-| **T5-5** **3D Tiles** : `tileset.json` + glTF + raffinement `geometricError`→SSE (P6 le peaufine) | `plugins/3dtiles/tileset-client.js` | 1 tileset public (ex. Cesium samples) rendu, LOD visible au zoom |
-| **T5-6** WKT/WKB + CSV/GeoCSV en import | `plugins/import/` | 3 échantillons institutionnels importés (tests) |
-
-**Sortie de phase** : l'app consomme le monde OGC réel, sans réseau elle reste complète.
-
-### Phase 6 — Performance de pointe (≈ 8 sessions) — *le niveau SOTA*
-
-| Tâche | Fichiers | Acceptation |
-|---|---|---|
-| **T6-1** **LOD/SSE** unifié : raffinement par erreur d'écran (tuiles + 3D), SSE fovéée, budget mémoire | `render/`, `tile-cache.js` | Scénario « zoom monde→rue » : SSE max < 16 px, RAM bornée (télémétrie) |
-| **T6-2** **Instancing** points/cercles (1 draw call / N) WebGL2 + WebGPU | renderers | 100 k points : ≤ 2 draw calls (mesuré GPU), p95 < 16 ms |
-| **T6-3** **Simplification Visvalingam–Whyatt pondéré** (min-heap) + choix DP/VW par couche | `geometry/simplify-vw.js` | Côtes 5 % : meilleur rendu visuel que DP (golden comparatif), 10× plus rapide que DP naïf sur 100 k points |
-| **T6-4** Triangulation `earcut` (port ou vendor ADR-003) pour grandes faces | `geometry/triangulate.js` | 100 k-gon : < 50 ms (test) |
-| **T6-5** Index H3 (ou Hilbert) pour > 10 k cellules, même API `search` | `spatial/h3-index.js` | Parité de résultats avec la grille (test), 1,5 M features |
-| **T6-6** **Suite de benchmarks** calée sur ADR-001 §5 : import 100 Mo, 1 M positions, 100 k points, pan stress, zoom monde→rue ; rapports auto en JSON | `tests/bench/` + CI | Seuils documentés §TECH-REPORT-001 §4 respectés, régression détectée en CI |
-
-### Phase 7 — Avancé & différenciation (à la demande, 4-6 sessions par item)
-
-| Tâche | Note |
+| Tâche | Acceptation |
 |---|---|
-| **T7-1** Mesures : distance/aire 2D, **distance surfacique + profil d'altitude** en 3D | outil officiel (topo) |
-| **T7-2** Édition : déplacement de sommet, dessin point/ligne/polygone, validateur réutilisé (T0-5) | « SIG léger » |
-| **T7-3** Dimension temporelle : champ date dans les features + timeline (randonnée du rendu) | données administratives datées |
-| **T7-4** Clustering + heatmap (si demandé) | deck.gl-style, en buckets |
-| **T7-5** GeoPackage (si la décision GPKG est prise) | exigerait sqlite/WASM — ADR préalable |
-| **T7-6** Impression / rapport officiel : plan A4, légende, échelle, attribution, signature | « app d'État » finale |
+| **P1-1** Obtention + normalisation du GeoJSON 1541 communes (sous-ensemble 1 wilaya d'abord, ex. Constantine) | Fichier de référence versionné dans un dépôt de données (hors runtime si gros) |
+| **P1-2** Script de benchmark reproductible exploitant la télémétrie existante (LOAD/PARSE/NORMALIZE/INDEX/FIRST PAINT/FPS/MEMORY) sur wilaya puis 1541 | Rapport JSON horodaté par run |
+| **P1-3** `docs/BENCHMARK-001.md` daté : résultats + **premier goulot identifié** (attendu : parsing JSON + reconstruction d'objets, ADR §5.2 bis) | Document commité, conclusions chiffrées |
+| **P1-4** Benchmark grille spatiale vs densité inégale (Alger/Sahara) → décision R-tree avec chiffres (ADR §29 : « mesurer avant de trancher ») | Tableau grille vs R-tree (estimation ou mesure) ; go/no-go P3 |
 
----
+### Phase 2 — Analyse géométrique (≈ 4 sessions) — *ADR Étape 2, §19, §20*
 
-## G. Décisions à trancher (ADRs à rédiger avant d'aller plus loin)
-
-| ADR | Décision | Recommandation |
+| Tâche | Fichiers | Acceptation |
 |---|---|---|
-| **ADR-003** | Algorithmes : porter natif vs vendoriser (§E.4) | **Vendoriser** `earcut` (ISC) et le décodeur PBF (BSD) ; porter natif MVT, PMTiles, VW, QM, glTF — la licence reste documentée dans le dépôt |
-| **ADR-004** | Format de données local de référence | **PMTiles** (1 fichier, range requests, ecosysteme Protomaps/GDAL) ; MBTiles relégué à « convertir » |
-| **ADR-005** | Périmètre du Style Spec v1 | 6 couches (P2) + fill-extrusion + hillshade en P4 ; expressions limitées à `get/match/step/interpolate` |
-| **ADR-006** | Projections | **EPSG:4326 + 3857 uniquement** côté client ; toute autre CRS = service distant (WMS/WMTS) — évite de porter PROJ |
-| **ADR-007** | Réseau | Offline par défaut ; `allowNetwork` par source ; aucun appel par défaut dans le mode démo |
+| **P2-1** Haversine (distance) | `geo-engine/analysis/distance.js` | Golden contre Turf (référence autorisée ADR §29) |
+| **P2-2** Aire géodésique + longueur (limite Web Mercator documentée — ADR §19 : mesure du moteur, pas certification cadastrale) | `geo-engine/analysis/area.js` | Aire Constantine (bbox connue) à ±2 % |
+| **P2-3** Centroïde + bearing | `geo-engine/analysis/centroid.js` | Golden |
+| **P2-4** Point-in-polygon **public** (réexposer `ring-topology.js`) | `geo-engine/analysis/point-in-polygon.js` | Identique au hit-test interne (tests croisés) |
+| **P2-5** Branchement inspecteur : aire/périmètre/centroïde de la commune sélectionnée + affichage coordonnées **GRG 29/30/31 (DGSN)** + WGS84 | `app.js`, `map.php` | Clic sur une commune → valeurs affichées (test e2e) |
+
+### Phase 3 — Index spatial avancé (≈ 3 sessions) — *conditionnelle P1-4*
+
+| Tâche | Acceptation |
+|---|---|
+| **P3-1** R-tree STR-packed natif (même API `insert/search/remove/serialize`) — RBush comme référence de tests | Tests d'équivalence de résultats avec la grille sur le dataset |
+| **P3-2** Benchmark grille vs R-tree sur 1541 communes (recherche viewport, insertion, mémoire) | Rapport ; le perdant devient option par config |
+| **P3-3** Bascule par défaut sur le gagnant mesuré | Télémétrie INDEX < avant |
+
+*(Si P1-4 ne prouve pas de goulot : phase réduite à P3-1 + tests, bascule reportée — conformité ADR §29.)*
+
+### Phase 4 — Moteur de tuiles (≈ 10 sessions) — *ADR §11-14, Étape 4, ADR-002 + ADR-004 + ADR-012*
+
+> Prérequis ADR : **ADR-002** (contrat TileManager), **ADR-004** (cache mémoire/disque), **ADR-011** (provenance algorithme), **ADR-012** (PMTiles = format de distribution local).
+
+| Tâche | Fichiers | Acceptation |
+|---|---|---|
+| **P4-1** Maths tuile : tile matrix quadtree Web Mercator z0-22, bornes ↔ z/x/y, super-tuiles | `geo-engine/core/tile.js` | Roundtrip exact (tests coins/équateur/dates) |
+| **P4-2** `TileScheme` + interface `TileSource` (`load(z,x,y)`, `cancel(z,x,y)`) | `geo-engine/tiles/*` | Interface testée avec une source factice |
+| **P4-3** `TileCache` mémoire LRU (taille par quality tier, hit-rate télémétrie) **+ IndexedDB** (persistance optionnée) | `geo-engine/spatial/tile-cache.js` | LRU testé ; réouverture : tuiles persistées servies sans re-décodage |
+| **P4-4** `TileManager` (source + cache + scheduler + **annulation hors viewport** + priorité distance centre) | `geo-engine/tiles/tile-manager.js` | Pan stress : 0 tuile manquante visible, priorité centre mesurée |
+| **P4-5** **Mode A** (ADR §14) : GeoJSON monolithique = « une seule tuile virtuelle » — validation de l'API sans découpage | adapter sur `ProjectedFeatureCache` | L'app fonctionne en Mode A sans régression (e2e) |
+| **P4-6** Découpage **client** du GeoJSON en tuiles virtuelles (bbox-based, simplification par zoom) | `geo-engine/tiles/virtual-tiles.js` | Rendu par tuile correct (golden d'écran), simplif. par z testée |
+| **P4-7** Décodeur **MVT natif** (PBF minimal + spec Mapbox : layers, tags, delta/14 bits) | `plugins/mvt/mvt-decoder.js` | 3 tuiles MVT de référence = golden décodeur de référence |
+| **P4-8** Lecteur **PMTiles natif** (header, index Hilbert, range fetch sur Blob/local, zstd off) | `plugins/pmtiles/pmtiles-source.js` | PMTiles régional (extrait Algérie z0-14) lu 100 % local |
+| **P4-9** Worker tuiles (parse MVT hors thread, transfert ArrayBuffer, annulation) | `plugins/pmtiles/pmtiles-worker.*` | 50 tuiles parallèles, frame p95 < 16 ms pendant zoom |
+| **P4-10** Rendu 2D des tuiles (clip par tuile, quantification existante, fallback canvas) | `scene.js`, backends | Tuiles MVT z4 région : ciselé, **0 fissures inter-tuiles** (golden) |
+
+**Sortie** : « Ouvre un PMTiles (ou un GeoJSON en Mode A) → carte interactive 60 fps ».
+
+### Phase 5 — Formats supplémentaires (≈ 5 sessions) — *ADR Étape 5-6*
+
+| Tâche | Acceptation |
+|---|---|
+| **P5-1** Import **GPX** (traces + waypoints) | Échantillon réel importé, rendu (tests) |
+| **P5-2** Import **KML** (Placemark, style minimal) | Échantillon réel |
+| **P5-3** Import **TopoJSON** (bénéfice : frontières communes partagées — lien ADR §16) | 2 communes adjacentes : 0 double-trait de bordure |
+| **P5-4** WKT/WKB + CSV/GeoCSV | 3 échantillons institutionnels |
+| **P5-5** **Certification multi-source** (ADR Étape 6) : 3 sources simultanées (GeoJSON + PMTiles + GPX), état de la carte | Scénario e2e vert |
+
+### Phase 6 — Moteur de style déclaratif (≈ 7 sessions) — *ADR-009 + ADR-013*
+
+| Tâche | Fichiers | Acceptation |
+|---|---|---|
+| **P6-1** `AtlasStyle` v1 : sources + 6 couches (background, fill, line, circle, symbol, raster) ; validation JSON (rigueur `GeoJSONSource`) | `geo-engine/style/*.js` | Styles valides/rejetés avec messages par chemin |
+| **P6-2** Expressions minimales : `get`, `literal`, `step`, `interpolate` (zoom/propriété), `match` | `style/expressions.js` | 20 expressions de référence → valeurs exactes |
+| **P6-3** Résolution style → Buckets (remplace `styleFor`/`lineStyleFor`) ; `styleKey` généralisé | `layout/` | Rendu démo identique (golden) mais piloté par JSON |
+| **P6-4** Thèmes clair/sombre + **2 presets officiels** (admin FR : wilayas/routes/eau ; terrain) | `data/styles/*.json` | Bascule à chaud, 0 rechargement de données |
+| **P6-5** Éditeur de style basique (textarea JSON + validation en direct) dans le panneau debug | `app/` | Erreur de style → message, pas de crash |
+
+### Phase 7 — Labels sérieux (≈ 4 sessions) — *ADR-010*
+
+| Tâche | Acceptation |
+|---|---|
+| **P7-1** Centroïdes des polygones (pas seulement points) | Communes étiquetées à z6 (golden) |
+| **P7-2** Placement le long des lignes (routes) | Étiquettes routes lisibles (golden) |
+| **P7-3** Anti-collision par grille d'occupation d'écran (remplace l'espacement vertical) | 500 labels : 0 superposition (test) |
+| **P7-4** *(si nécessaire)* glyphes SDF pour le net en WebGL à tout zoom | Snapshot zoom in/out sans flou |
+
+### Phase 8 — Application 2D de niveau service public (≈ 8 sessions)
+
+| Tâche | Acceptation |
+|---|---|
+| **P8-1** Gestionnaire de couches (ajouter/reordonner/masquer, persisté) | 3 sources simultanées, ordre respecté, survie au rechargement |
+| **P8-2** `flyTo` + transitions (easing, annulables) | Vol 2 000 km → ville < 2 s, 60 fps |
+| **P8-3** **i18n FR / AR (RTL) / EN** (UI + labels, mirroring, polices) | Page AR : RTL complet (test e2e i18n) |
+| **P8-4** Barre d'échelle, nord, geolocation, coordonnées **GRG 29/30/31** + WGS84 | Échelle correcte z4/z10 ; GRG exact (golden DGSN) |
+| **P8-5** Recherche toponymes locale (features `kind=city` + bbox) | « Constantine » → vol + encadré < 100 ms |
+| **P8-6** Export PNG / GeoJSON vue / **état de carte sérialisable** (JSON « web map » + URL) | Aller-retour vue identique (test) |
+| **P8-7** Accessibilité clavier (pan flèches, zoom, focus couches, ARIA) + **orbite tactile pinch 3D** | Parcours clavier complet (e2e) |
+
+### Phase 9 — Vrai 3D cartographique (≈ 10 sessions)
+
+| Tâche | Fichiers | Acceptation |
+|---|---|---|
+| **P9-1** Caméra 3D sur Mercator : pitch 0-85°, bearing, projection perspective, passage continu 2D↔3D | `core/camera.js` | pitch 45° : grille stable (golden), 0 pop |
+| **P9-2** **fill-extrusion** (polygones + `height` ou expression) → murs + toits | `layout/extrusion.js` | 1 000 bâtiments : 60 fps, ombres simples |
+| **P9-3** **Terrain quantized-mesh** : décodeur 16 bits + shading pente ; **lecteur GeoTIFF/grille de points → génération QM locale** | `plugins/terrain/*` | MNT d'une wilaya rendu en perspective (golden) |
+| **P9-4** **Trous dans la triangulation** (bridge d'anneaux promis par le commentaire `tessellate.js`) + évaluation earcut (ADR-011) | `geometry/triangulate.js` | Face avec trou : triangulation correcte (tests) |
+| **P9-5** **Picking GPU** (color picking 1 pixel, ID par feature, 2D+3D) ; ray-cast CPU en fallback | renderers | Clic bâtiment z15 → inspecteur exact < 8 ms (100 k objets) |
+| **P9-6** Ciel, soleil (heure/latitude), brouillard | shaders | Snapshots jour/crépuscule (golden) |
+| **P9-7** **glTF minimal** (.glb : buffers + mesh + mat4) → placement géoréférencé + LOD distance | `plugins/gltf/gltf-decoder.js` | 1 monument au bon GPS (tests) |
+
+### Phase 10 — Interopérabilité OGC & 3D institutionnelle (≈ 8 sessions) — *ADR-015*
+
+| Tâche | Acceptation |
+|---|---|
+| **P10-1** **OGC API – Features** (REST GeoJSON, bbox, limit, CQL2 basique) | 1 portail public réel ; hors-ligne = désactivé proprement |
+| **P10-2** Tuiles raster **XYZ/TMS** (+ cache P4-3) | Basemap local ou réseau : tuiles correctes aux bords |
+| **P10-3** **WMTS** (GetCapabilities XML → styles/tiling scheme → tuiles) | 1 service WMTS réel affiché |
+| **P10-4** **WMS** (overlay à la demande, bbox à la vue, cache des dernières vues) | 1 service WMS réel affiché |
+| **P10-5** **3D Tiles** (tileset.json + glTF + raffinement geometricError→SSE) | 1 tileset public (samples Cesium) rendu, LOD visible |
+| **P10-6** Politique réseau : retry/backoff, limite de débit, attribution automatique par source (lien P12) | Service coupé mid-zoom : récupération propre (test) |
+
+### Phase 11 — Performance de pointe (≈ 8 sessions) — *ADR Étape 10, §38*
+
+| Tâche | Acceptation |
+|---|---|
+| **P11-1** **LOD/SSE unifié** : raffinement par erreur d'écran (tuiles + 3D), SSE fovéée, budget mémoire (télémétrie `sseMax` à la cesium-native) | Zoom monde→rue : SSE max < 16 px, RAM bornée |
+| **P11-2** **Instancing** points/cercles (1 draw call / N) WebGL2 + WebGPU | 100 k points : ≤ 2 draw calls, p95 < 16 ms |
+| **P11-3** **Simplification Visvalingam–Whyatt pondéré** (min-heap) + choix DP/VW par couche | Côtes 5 % : meilleur rendu que DP (golden), plus rapide sur 100 k pts |
+| **P11-4** earcut (vendor ADR-011) pour grandes faces | 100 k-gon < 50 ms |
+| **P11-5** H3/S2 **uniquement si** une couche d'analyse/agrégation est demandée (choroplèthes par commune) | go/no-go par ADR |
+| **P11-6** **Suite de benchmarks CI** (1541 communes, 100 Mo, 1 M positions, 100 k points, pan stress, zoom monde→rue) calée sur ADR §31 bis/§38 | Seuils respectés ; régression détectée en CI |
+
+### Phase 12 — Attribution, provenance, versionnement (≈ 3 sessions) — *ADR §35-36*
+
+| Tâche | Acceptation |
+|---|---|
+| **P12-1** Modèle de métadonnées source (`sourceId, provider, license, attribution, version, date, checksum`) | Chaque source porte ses métadonnées (tests) |
+| **P12-2** Attribution obligatoire en UI dès qu'une source externe est active | WMTS/OSM → bandeau attribution visible (e2e) |
+| **P12-3** Détection de version de schéma incompatible → rejet explicite (pas de décodage incertain) | Fichier schéma inconnu → message clair |
+
+### Phase 13 — Format propriétaire ATLAS (uniquement après mesures) — *ADR §8, §9, §10, §31, §39, Étapes 7-9*
+
+| Tâche | Acceptation |
+|---|---|
+| **P13-1** Tableau de décisions « coût mesuré → technique → gain » alimenté par P1 + P3 + P11 | Document commité (base ADR-005/006/007) |
+| **P13-2** Prototype quantification + delta encoding (ADR §10 ter) sur sous-ensemble de communes | Gain chiffré vs GeoJSON sur le même dataset |
+| **P13-3** Comparaison **PMTiles / MVT / prototype** (critère de recette ADR §39) | Rapport ; go/no-go du conteneur |
+| **P13-4** *Si et seulement si gain démontré* : conteneur tuilé mono-fichier (header/index/checksum, ADR §10 quinquies) | ADR-005/006/007 livrés ; lecteur + vérificateur |
+
+### Phase 14 — Édition géométrique (à ne pas anticiper) — *ADR §34, ADR-008*
+
+Reportée telle quelle (déplacement de nœuds, ajout/suppression, snapping, undo/redo, transactions, conflits) avec **son propre ADR-008** — après stabilisation des P1-P10.
+
+### Phase ∥ — Industrialisation transverse (en parallèle, dès que possible)
+
+- CI + lint (P0-6, puis continu) · docs API générées (JSDoc) · accessibilité clavier (P8-7) · CSP resserrée (P0-7) · politique réseau (P10-6) · matrice navigateur mise à jour à chaque backend touché.
 
 ---
 
-## H. Risques
+## 7. ADR à rédiger (numérotation conforme à l'ADR-001 §41)
+
+| ADR | Contenu | Avancer avant |
+|---|---|---|
+| **ADR-002** (réserve ADR) | Contrat définitif du TileManager | P4 |
+| **ADR-004** (réserve ADR) | Politique de cache mémoire/disque (LRU + IndexedDB) | P4 |
+| **ADR-009** (réserve ADR) | Système de styles (AtlasStyle) | P6 |
+| **ADR-010** (réserve ADR) | Labels et anti-collision | P7 |
+| **ADR-011** *(nouveau)* | Provenance des algorithmes : porter natif vs vendoriser (§5.4) | P4 |
+| **ADR-012** *(nouveau)* | Format de distribution local : PMTiles ; MBTiles = convertir | P4 |
+| **ADR-013** *(nouveau)* | Périmètre du Style Spec v1 (6 couches + fill-extrusion + hillshade ; expressions `get/match/step/interpolate`) | P6 |
+| **ADR-014** *(nouveau)* | CRS : EPSG:4326/3857 client + affichage GRG 29/30/31 (DGSN) ; aucune reprojection native (pas de PROJ) ; mesures géodésiques indépendantes (ADR §19) | P2 |
+| **ADR-015** *(nouveau)* | Réseau : offline par défaut, `allowNetwork` par source, retry/backoff, attribution auto | P10 |
+| **ADR-008** (réserve ADR, **numéro dupliqué dans l'ADR** : topologie partagée vs édition) | Trancher le doublon : ADR-008 = édition (conforme §34), ADR-016 = topologie partagée | P14 |
+| ADR-005/006/007 (réserve ADR) | Format/encodage/conteneur propriétaire — à l'issue de P13 | P13 |
+
+---
+
+## 8. Outillage de production de données (hors runtime, mais nécessaire)
+
+Le moteur ne **produit** pas de tuiles (scope ADR : le moteur lit). Pour générer les 1541 communes en MVT/PMTiles :
+- **Recommandé** : `tippecanoe` (GeoJSON → MBTiles/PMTiles, simplification par zoom) ou `Planetiler` (OSM PBF → PMTiles, profil Protomaps modifiable) — outils locaux, hors dépôt runtime ;
+- **Alternative future** : script Node zéro-dépendance `tools/tilegen.mjs` (découpage bbox + MVT encodeur) **seulement si** la maintenance des outils externes devient un problème — à acter par ADR ;
+- Les fichiers produits (PMTiles régionaux) sont distribués avec l'app comme données, pas comme code.
+
+---
+
+## 9. Priorisation — si un seul point de départ à la fois
+
+1. **P0** (6 tâches) — sans les tests, chaque phase suivante est un pari ; les bugs P0 sont des lignes.
+2. **P1** (certification 1541 communes) — l'ADR en fait la clé de voûte (Étape 1, §31 bis) ; le premier goulot mesuré oriente P3 et P13.
+3. **P4** (moteur de tuiles, dont **PMTiles + MVT**) — gain massif, déverrouille le mode « production » sans serveur ; P4-5/P4-6 (Mode A, tuiles virtuelles) permettent de valider l'API **avant** les décodeurs binaires.
+4. **P3** (R-tree) **seulement si** P1-4 le prouve — conformité ADR §29.
+5. Ensuite dans l'ordre : P2 → P5 → P6 → P7 → P8 → P9 → P10 → P11 → P12 → P13 → P14.
+
+---
+
+## 10. Risques
 
 | Risque | Mitigation |
 |---|---|
-| Dispersion : trop de formats à la fois | Un seul format par phase ; la P1 ne connaît QUE PMTiles+MVT |
-| Complexité du Style Spec | Sous-ensemble figé (ADR-005) ; chaque couche = 1 tâche |
-| Perte de la contrainte « zéro dépendance » | ADR-003 écrit avant la P1 ; CI vérifie l'absence de `node_modules`/build |
-| Regression des flux existants (import, 3D actuel) | Golden d'écran + e2e dès T0-5/T0-6 |
-| Coût WebGPU (Firefox Linux/macOS partiels) | Repli WebGL2 obligatoire (déjà en place, T0-3) |
-| Données MNT/3D locales indisponibles | Générateur de tuiles de démo (QM simple) fourni en `data/` |
+| Dispersion (trop de formats à la fois) | Un seul format par phase ; P4 ne connaît que Mode A → MVT/PMTiles |
+| Anticiper le format propriétaire sans mesure | P13 strictement après P1+P3+P11 (ADR §8/§39) |
+| Anticiper le R-tree sans preuve | P1-4 go/no-go avant P3 (ADR §29) |
+| Règle README « pas de tests » interprétée trop strictement | P0-5 : amendement explicite — `tests/` jamais chargé par le runtime, donc pas une dépendance du moteur |
+| Règle « zéro dépendance » érodée par la tentation de vendoriser | ADR-011 avant P4 ; CI vérifie l'absence de `node_modules`/build |
+| Régression des flux existants (import, 3D, cache) | Golden d'écran + e2e dès P0-5/P0-6 |
+| WebGPU (Firefox Linux/macOS partiels) | Repli WebGL2 obligatoire (P0-3) |
+| Données MNT/3D locales indisponibles | Générateur QM de démo en `data/` (P9-3) |
+| ADR-008 dupliqué dans l'ADR-001 | Corriger la numérotation (§7) |
 
 ---
 
-## I. Sources
+## 11. Sources
 
 1. MapLibre GL JS — Architecture (workers, Buckets, ArrayGroup, Painter/drawElements) : <https://github.com/maplibre/maplibre-gl-js/blob/main/ARCHITECTURE.md>
-2. Self-hosted web mapping — Leaflet vs OpenLayers vs MapLibre (performance 10 k features, OGC, taille) : <https://www.pistack.xyz/posts/2026-06-15-self-hosted-web-mapping-libraries-leaflet-openlayers-maplibre/>
-3. MapLibre GL JS — pipeline & PMTiles (bucket compilation, GPU upload, layers) : <https://www.infrynetechworks.com/blog/maplibre-gl-js-guide>
-4. Map libraries comparison 2026 (Leaflet 42 Ko, MapLibre le default, OpenLayers GIS) : <https://www.pkgpulse.com/guides/mapbox-vs-leaflet-vs-maplibre-interactive-maps-2026> · <https://sumguy.com/leaflet-vs-maplibre-vs-openlayers/>
-5. MapLibre vs Leaflet — MVT, style JSON data-driven, 3D terrain/pitch : <https://www.bathyl.com/en/blog/when-to-use-maplibre-instead-of-leaflet>
-6. Self-hosted OSM avec PMTiles (range requests, Protomaps, style + glyphes) : <https://www.hititmedya.com/blog/self-host-openstreetmap-tiles-pmtiles> · <https://dunkelheit.medium.com/your-maps-your-server-self-hosting-openstreetmap-so-you-never-depend-on-google-again-9796b68c0c3c>
+2. Self-hosted web mapping — Leaflet vs OpenLayers vs MapLibre (10 k features, OGC, tailles) : <https://www.pistack.xyz/posts/2026-06-15-self-hosted-web-mapping-libraries-leaflet-openlayers-maplibre/>
+3. MapLibre GL JS — pipeline & PMTiles : <https://www.infrynetechworks.com/blog/maplibre-gl-js-guide>
+4. Map libraries 2026 : <https://www.pkgpulse.com/guides/mapbox-vs-leaflet-vs-maplibre-interactive-maps-2026> · <https://sumguy.com/leaflet-vs-maplibre-vs-openlayers/>
+5. MapLibre vs Leaflet — MVT, style JSON data-driven, 3D : <https://www.bathyl.com/en/blog/when-to-use-maplibre-instead-of-leaflet>
+6. Self-hosted OSM avec PMTiles (glyphes PBF, style) : <https://dunkelheit.medium.com/your-maps-your-server-self-hosting-openstreetmap-so-you-never-depend-on-google-again-9796b68c0c3c> · <https://www.hititmedya.com/blog/self-host-openstreetmap-tiles-pmtiles>
 7. PMTiles — création (tippecanoe, GDAL 3.8+, builds Protomaps) : <https://docs.protomaps.com/pmtiles/create>
 8. QGIS 3D — QEP (renderer/symbol, chunked LOD, quantized-mesh DEM) : <https://github.com/qgis/QGIS-Enhancement-Proposals/issues/105>
-9. QGIS Vector Tiles — QEP (MVT, MBTiles local, style Mapbox→QML) : <https://github.com/qgis/QGIS-Enhancement-Proposals/issues/162> · OGC API Tiles : <https://github.com/qgis/QGIS/issues/50296>
-10. OGC Testbed-13 — Vector Tiles (pipeline DATA>TILING>CLIPPING>FILTERING>MAPPING>RENDERING) : <https://docs.ogc.org/per/17-041.html>
-11. OGC — How 3D Tiles implements hierarchy (geometricError → SSE, REPLACE/ADD) : <https://portal.ogc.org/files/92685>
-12. Cesium — Cesium3DTileset (maximumScreenSpaceError, foveated, cacheBytes, progressive) : <https://cesium.com/learn/cesiumjs/ref-doc/Cesium3DTileset.html>
-13. Cesium — QuantizedMeshTerrainData (16 bits lon/lat/height, jupes) : <https://cesium.com/learn/ion-sdk/ref-doc/QuantizedMeshTerrainData.html>
-14. cesium-native — `tileScreenSpaceErrorThisFrame` (SSE mesurée par frame) : <https://github.com/CesiumGS/cesium-native/blob/main/CHANGES.md>
-15. ArcGIS Maps SDK — catalogue de couches (IntegratedMesh3DTiles, Elevation, PointCloud, WMTS, OGCFeature, GaussianSplat…) & web scenes : <https://developers.arcgis.com/javascript/latest/api-reference/esri-layers-Layer.html> · <https://developers.arcgis.com/javascript/latest/scenes-3d/>
-16. awesome-vector-tiles (tippecanoe, planetiler, tilemaker, PostGIS ST_AsMVT, martin…) : <https://github.com/mapbox/awesome-vector-tiles>
+9. QGIS Vector Tiles — QEP (MVT, MBTiles, style Mapbox→QML) : <https://github.com/qgis/QGIS-Enhancement-Proposals/issues/162> · OGC API Tiles : <https://github.com/qgis/QGIS/issues/50296>
+10. OGC Testbed-13 — Vector Tiles (pipeline DATA→TILING→…→RENDERING, MVT via WMTS) : <https://docs.ogc.org/per/17-041.html>
+11. OGC — 3D Tiles hierarchy (geometricError → SSE, REPLACE/ADD) : <https://portal.ogc.org/files/92685>
+12. Cesium — Cesium3DTileset (maxSSE, foveated, cacheBytes, progressive) : <https://cesium.com/learn/cesiumjs/ref-doc/Cesium3DTileset.html>
+13. Cesium — QuantizedMeshTerrainData (16 bits, jupes) : <https://cesium.com/learn/ion-sdk/ref-doc/QuantizedMeshTerrainData.html>
+14. cesium-native — `tileScreenSpaceErrorThisFrame` : <https://github.com/CesiumGS/cesium-native/blob/main/CHANGES.md>
+15. ArcGIS Maps SDK — catalogue de couches & web scenes : <https://developers.arcgis.com/javascript/latest/api-reference/esri-layers-Layer.html> · <https://developers.arcgis.com/javascript/latest/scenes-3d/>
+16. awesome-vector-tiles (tippecanoe, planetiler, PostGIS ST_AsMVT, martin) : <https://github.com/mapbox/awesome-vector-tiles>
 17. OSM pipeline (osm2pgsql/imposm, update incrémental) : <https://gis.stackexchange.com/questions/414313>
 18. Protomaps builds planetaires (~120 Go, z0-15) : <https://pmtiles.io/>
-19. deck.gl — picking GPU (color picking, 24 bits, hover) : <https://deck.gl/docs/developer-guide/custom-layers/picking>
-20. OGC services (WMS/WMTS/WFS/WCS, GetCapabilities, OGC API Features successor) : <https://doc.esri.com/en/arcgis-pro/latest/help/data/services/ogc-services.html> · <https://atlas.co/courses/gis-basics/ogc-services-wms-wfs-wmts/>
+19. deck.gl — picking GPU (color picking 24 bits, hover) : <https://deck.gl/docs/developer-guide/custom-layers/picking>
+20. OGC services (WMS/WMTS/WFS/WCS, GetCapabilities, OGC API Features) : <https://doc.esri.com/en/arcgis-pro/latest/help/data/services/ogc-services.html> · <https://atlas.co/courses/gis-basics/ogc-services-wms-wfs-wmts/>
 21. WebGPU 2026 (Safari 26, Firefox 141, repli WebGL2) : <https://app.cinevva.com/guides/webgpu-vs-webgl-games>
 22. Simplification (DP vs VW pondéré) : <https://mapshaper.org/docs/guides/simplification.html>

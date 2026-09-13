@@ -4,7 +4,7 @@ La vision d'architecture future du moteur est conservee dans [`ADR-001-geospatia
 
 L'etat de l'art 2D/3D (2025-2026) et le plan d'ameliorations priorise (P0-P3) sont decrits dans [`TECH-REPORT-001-plan-ameliorations-2d-3d.md`](TECH-REPORT-001-plan-ameliorations-2d-3d.md).
 
-La vision longue — analyse des moteurs de reference (MapLibre, Leaflet, OpenLayers, QGIS, Cesium, ArcGIS, stack OSM), protocoles, gap fonctionnel et roadmap en phases agent (P0 a P7) — est dans [`ROADMAP-001-moteur-geospatial-2d-3d.md`](ROADMAP-001-moteur-geospatial-2d-3d.md).
+La vision longue — analyse des moteurs de reference (MapLibre, Leaflet, OpenLayers, QGIS, Cesium, ArcGIS, stack OSM), protocoles, gap fonctionnel et roadmap en phases agent (P0 a P14 + P parallele) — est dans [`ROADMAP-001-moteur-geospatial-2d-3d.md`](ROADMAP-001-moteur-geospatial-2d-3d.md). La v2 est la fusion arbitree des deux analyses, cross-checkees contre le code et l'ADR-001 : commencer par P0 (tests) puis P1 (certification sur les 1541 communes).
 
 ## Flux de demarrage
 
