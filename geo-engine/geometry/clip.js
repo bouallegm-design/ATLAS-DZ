@@ -41,6 +41,57 @@ function code(point, bounds) {
   return value;
 }
 
+function pointInBounds(point, bounds) {
+  return point[0] >= bounds.minX && point[0] <= bounds.maxX && point[1] >= bounds.minY && point[1] <= bounds.maxY;
+}
+
+/**
+ * Clippe une geometrie projetee (tableau de positions [x, y, z?]) a une bbox.
+ * Retourne la geometrie (clipee) ou null si plus rien ne survit.
+ * Une LineString peut se decomposer en MultiLineString dans une meme tuile
+ * (segments discontigus a l'interieur de la bbox).
+ */
+export function clipGeometry(geometry, bounds) {
+  if (!geometry) return null;
+  switch (geometry.type) {
+    case 'Point':
+      return pointInBounds(geometry.coordinates, bounds) ? geometry : null;
+    case 'MultiPoint': {
+      const kept = geometry.coordinates.filter((point) => pointInBounds(point, bounds));
+      return kept.length ? { type: 'MultiPoint', coordinates: kept } : null;
+    }
+    case 'LineString': {
+      const paths = clipLine(geometry.coordinates, bounds);
+      if (!paths.length) return null;
+      if (paths.length === 1) return { type: 'LineString', coordinates: paths[0] };
+      return { type: 'MultiLineString', coordinates: paths };
+    }
+    case 'MultiLineString': {
+      const kept = [];
+      for (const line of geometry.coordinates) {
+        for (const path of clipLine(line, bounds)) kept.push(path);
+      }
+      return kept.length ? { type: 'MultiLineString', coordinates: kept } : null;
+    }
+    case 'Polygon': {
+      const rings = geometry.coordinates.map((ring) => clipPolygon(ring, bounds)).filter((ring) => ring.length >= 4);
+      return rings.length ? { type: 'Polygon', coordinates: rings } : null;
+    }
+    case 'MultiPolygon': {
+      const kept = geometry.coordinates
+        .map((rings) => rings.map((ring) => clipPolygon(ring, bounds)).filter((ring) => ring.length >= 4))
+        .filter((rings) => rings.length);
+      return kept.length ? { type: 'MultiPolygon', coordinates: kept } : null;
+    }
+    case 'GeometryCollection': {
+      const kept = geometry.geometries.map((child) => clipGeometry(child, bounds)).filter(Boolean);
+      return kept.length ? { type: 'GeometryCollection', geometries: kept } : null;
+    }
+    default:
+      return geometry;
+  }
+}
+
 export function clipLine(points, bounds) {
   const paths = []; let path = [];
   for (let i = 1; i < points.length; i += 1) {
