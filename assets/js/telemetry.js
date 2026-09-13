@@ -2,6 +2,29 @@ const SESSION_KEY = 'atlas-dz-tech-log-v1';
 
 function now() { return performance.now(); }
 
+function percentile(sortedAsc, p) {
+  if (!sortedAsc.length) return null;
+  const idx = Math.min(sortedAsc.length - 1, Math.floor(p * sortedAsc.length));
+  return sortedAsc[idx];
+}
+
+function emptyFrameBucket() {
+  return { durations: [], first: null, best: null, worst: null };
+}
+
+/**
+ * Two-tier telemetry (see docs/ADR-001 point 7):
+ *  - LIVE:   `events` + `counters`, driving the on-screen debug panel.
+ *    Every autoLog()/event()/start()/end() call lands here, sparse by
+ *    nature (a handful per import/interaction), so this stays small.
+ *  - AI LOG: `frame()` no longer appends one record per rendered frame to
+ *    `events` (that's what made exported sessions balloon on long runs).
+ *    Instead it feeds a per-mode running distribution, summarized at
+ *    export time into { frames, avgMs, medianMs, p95Ms, p99Ms, minMs,
+ *    maxMs, first, best, worst } - exactly what an agent needs to say
+ *    "import is fast, render is slow" without wading through thousands
+ *    of near-duplicate frame entries.
+ */
 export class TechnicalTelemetry {
   constructor(context = {}) {
     this.sessionId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -10,7 +33,7 @@ export class TechnicalTelemetry {
     this.events = [];
     this.counters = Object.create(null);
     this.spans = new Map();
-    this.lastMemoryAt = 0;
+    this.frameStats = { '2d': emptyFrameBucket(), '3d': emptyFrameBucket() };
   }
 
   event(phase, message, data = {}) {
@@ -61,15 +84,45 @@ export class TechnicalTelemetry {
     }
   }
 
+  // AI LOG side: no per-frame event pushed to `events` anymore, only a
+  // running distribution + first/best/worst representative samples.
   frame(data) {
     this.count('frames');
-    const nowMs = now();
-    if (nowMs - this.lastMemoryAt < 500) {
-      this.events.push({ t: Number(nowMs.toFixed(3)), at: new Date().toISOString(), phase: 'frame', message: 'render', data });
-      return;
-    }
-    this.lastMemoryAt = nowMs;
-    this.event('frame', 'render', data);
+    const mode = data.mode === '3d' ? '3d' : '2d';
+    const bucket = this.frameStats[mode];
+    const duration = Number.isFinite(data.durationMs) ? data.durationMs : 0;
+    const sample = { ...data, durationMs: Number(duration.toFixed(3)) };
+    bucket.durations.push(sample.durationMs);
+    if (!bucket.first) bucket.first = sample;
+    if (!bucket.best || sample.durationMs < bucket.best.durationMs) bucket.best = sample;
+    if (!bucket.worst || sample.durationMs > bucket.worst.durationMs) bucket.worst = sample;
+  }
+
+  summarizeFrames(mode) {
+    const bucket = this.frameStats[mode];
+    if (!bucket || !bucket.durations.length) return { frames: 0 };
+    const sorted = [...bucket.durations].sort((a, b) => a - b);
+    const sum = sorted.reduce((total, value) => total + value, 0);
+    const mid = Math.floor(sorted.length / 2);
+    const medianMs = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    return {
+      frames: sorted.length,
+      avgMs: Number((sum / sorted.length).toFixed(2)),
+      medianMs: Number(medianMs.toFixed(2)),
+      p95Ms: Number(percentile(sorted, 0.95).toFixed(2)),
+      p99Ms: Number(percentile(sorted, 0.99).toFixed(2)),
+      minMs: Number(sorted[0].toFixed(2)),
+      maxMs: Number(sorted[sorted.length - 1].toFixed(2)),
+      first: bucket.first,
+      best: bucket.best,
+      worst: bucket.worst,
+    };
+  }
+
+  reset() {
+    this.events.length = 0;
+    this.counters = Object.create(null);
+    this.frameStats = { '2d': emptyFrameBucket(), '3d': emptyFrameBucket() };
   }
 
   memorySnapshot() {
@@ -84,12 +137,16 @@ export class TechnicalTelemetry {
 
   snapshot(extra = {}) {
     return {
-      schema: 'atlas-dz-tech-log/v1',
+      schema: 'atlas-dz-tech-log/v2',
       sessionId: this.sessionId,
       startedAt: this.startedAt,
       endedAt: new Date().toISOString(),
       context: this.context,
       counters: this.counters,
+      render: {
+        '2d': this.summarizeFrames('2d'),
+        '3d': this.summarizeFrames('3d'),
+      },
       events: this.events,
       ...extra,
     };

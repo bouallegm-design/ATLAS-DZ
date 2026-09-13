@@ -18,7 +18,7 @@ Le navigateur charge `assets/js/app.js` comme module ES. Les chemins sont relati
 
 ## Donnee et projection
 
-La source initiale est `data/shapes.js`. Elle couvre les geometries GeoJSON rendues par le moteur : `Point`, `MultiPoint`, `LineString`, `MultiLineString`, `Polygon`, `MultiPolygon` et `GeometryCollection`. Les donnees importees sont validees par `GeoJSONSource`, projetees en Web Mercator, indexees dans `ProjectedFeatureCache`, puis filtrees par la vue avant construction de la scene.
+La source initiale est `data/shapes.js`, chargee au demarrage. Elle couvre les geometries GeoJSON 2D rendues par le moteur : `Point`, `MultiPoint`, `LineString`, `MultiLineString`, `Polygon`, `MultiPolygon` et `GeometryCollection`. Le mode 3D charge ensuite `data/model3d.js`, qui fournit une pyramide `PolyhedralSurface` de demonstration. `geo-engine/render/grid3d.js` ajoute une grille native au niveau zero, sans Three.js. Les donnees importees sont validees par `GeoJSONSource`, projetees en Web Mercator, indexees dans `ProjectedFeatureCache`, puis filtrees par la vue avant construction de la scene.
 
 Les bornes globales de la source sont conservees dans `ProjectedFeatureCache.bounds`. Elles servent au bouton de recentrage et au premier ajustement de la carte.
 
@@ -26,7 +26,7 @@ Les bornes globales de la source sont conservees dans `ProjectedFeatureCache.bou
 
 `buildScene()` transforme les geometries visibles en primitives. Le moteur choisit WebGL2, puis WebGL1, puis Canvas 2D selon les capacites du navigateur. Une perte de contexte WebGL bascule vers Canvas 2D.
 
-Les polygones restent non simplifies par defaut afin d'eviter les fissures entre limites partagees. Si une scene polygonale n'est pas compatible avec le chemin WebGL, le rendu Canvas est utilise.
+Les polygones restent non simplifies par defaut afin d'eviter les fissures entre limites partagees. En 3D, le modele pyramide est triangule par le moteur, normalise sur les etendues Web Mercator et accompagne d'une grille native au niveau `z = 0`. Le backend WebGPU est prioritaire quand il est disponible, avec WebGL2 comme repli.
 
 La section `Composition` filtre les points, lignes, surfaces, collections et labels. Un clic sur une geometrie visible alimente le panneau technique avec son type, son identifiant, ses positions, sa bbox projetee et ses proprietes.
 

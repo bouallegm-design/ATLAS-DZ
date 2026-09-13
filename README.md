@@ -14,8 +14,9 @@ Le fichier `index.php` sert la page et les fichiers statiques depuis le meme dos
 
 - Affichage d'un catalogue de formes en Web Mercator EPSG:3857.
 - Extension 3D du pivot pour `PolyhedralSurface` et `TIN` avec coordonnées XYZ.
-- Mode `AUTO` intelligent : passage en WebGL2 3D lorsqu'une source contient des surfaces 3D, sinon rendu 2D classique.
-- Canvas 3D sans dépendance externe : orbite, rotation, zoom, éclairage par normales et triangulation des faces.
+- `data/shapes.js` est charge par defaut au demarrage; `data/model3d.js` est charge uniquement lors du passage en mode 3D.
+- Mode `AUTO` intelligent : rendu 2D au demarrage, puis modele 3D de test sur demande.
+- Canvas 3D sans dépendance externe : pyramide, grille au niveau zéro, orbite, rotation, zoom, éclairage par normales et triangulation des faces.
 - Demonstration de `Point`, `MultiPoint`, `LineString`, `MultiLineString`, `Polygon` avec trou, `MultiPolygon` et `GeometryCollection`.
 - Clic sur une forme pour afficher son type, son identifiant, sa bbox, son nombre de positions et ses proprietes techniques.
 - Selection automatique WebGL2, WebGL1 ou Canvas 2D.
@@ -35,6 +36,8 @@ assets/js/app.js                  Entree navigateur et orchestration
 assets/js/scene.js                Construction des scenes 2D/3D
 assets/js/telemetry.js            Journal technique et export AI
 data/shapes.js                    Catalogue initial de geometries
+data/model3d.js                   Modele 3D de test charge a la demande
+geo-engine/render/grid3d.js       Grille 3D native au niveau z=0
 plugins/geojson/                  Validation GeoJSON et client Worker
 plugins/canvas/                   Rendu Canvas 2D
 plugins/interaction/              Pan, zoom, selection et orbite 3D
@@ -42,6 +45,7 @@ geo-engine/core/                  Types geospatiaux, camera, projection et erreu
 geo-engine/geometry/              Validation geometrique, cache, clipping et simplification
 geo-engine/spatial/               Index spatial en grille
 geo-engine/render/                Ordonnanceur, tessellation et backends WebGL
+geo-engine/render/webgpu/         Backend WebGPU 3D natif
 geo-engine/geometry/triangulate.js  Triangulation des faces 3D
 geo-engine/capabilities/          Detection materielle et profils de qualite
 geo-engine/workers/               Projection GeoJSON hors thread principal
@@ -66,4 +70,4 @@ Le sous-dossier `assets/js/` contient aussi les fichiers `app.js` et `scene.js`;
 - Le format d'import est GeoJSON.
 - Les donnees initiales sont integrees dans `data/shapes.js`.
 - Les tuiles distantes, PMTiles, MVT et OSM PBF ne font pas partie de cette distribution minimale.
-- La mesure avancee, le clustering et WebGPU restent hors perimetre.
+- La mesure avancee et le clustering restent hors perimetre.

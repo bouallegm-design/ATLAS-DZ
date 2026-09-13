@@ -8,6 +8,7 @@ import { RenderScheduler } from '../../geo-engine/render/render-scheduler.js';
 import { WebGL1Renderer } from '../../geo-engine/render/webgl1/webgl1-renderer.js';
 import { WebGL2Renderer } from '../../geo-engine/render/webgl2/webgl2-renderer.js';
 import { WebGL3DRenderer } from '../../geo-engine/render/webgl2/webgl3d-renderer.js';
+import { WebGPU3DRenderer } from '../../geo-engine/render/webgpu/webgpu3d-renderer.js';
 import { detectCapabilities } from '../../geo-engine/capabilities/detect.js';
 import { backendCandidates } from '../../geo-engine/capabilities/select-backend.js';
 import { changeQualityTier, initialQualityProfile } from '../../geo-engine/capabilities/quality-profile.js';
@@ -15,6 +16,7 @@ import { FpsMonitor } from '../../geo-engine/capabilities/fps-monitor.js';
 import { geometryPositionGroups } from '../../geo-engine/core/geometry.js';
 import { collectionGeometrySummary } from '../../geo-engine/geometry/inspect.js';
 import { SHAPES } from '../../data/shapes.js';
+import { MODEL_3D } from '../../data/model3d.js';
 import { build3DScene, buildScene } from './scene.js';
 import { TechnicalTelemetry } from './telemetry.js';
 
@@ -42,7 +44,11 @@ const workerSource = new GeoJSONWorkerClient(sourceOptions);
 const options = { points: true, lines: true, surfaces: true, collections: true, cities: true, routes: true, labels: true, simplifyTolerancePx: 1.2, simplifyPolygons: false, clipPolygons: false, labelDensity: .8 };
 const initialCollection = source.parse(JSON.stringify(SHAPES)).data;
 const projected = new ProjectedFeatureCache(projection).load(initialCollection);
-let fitted = false; let renderer; let backend = 'canvas2d'; let navigation; let quality; let importGeneration = 0; let importing = false; let viewMode = 'auto'; let has3DSource = true; let lastRenderDebugAt = 0; let lastFpsDebugAt = 0;
+let current2DProjected = { features: projected.features, index: projected.serializeIndex() };
+let current2DHas3D = false;
+let current2DVersion = projected.version;
+let activeDataset = '2d';
+let fitted = false; let renderer; let backend = 'canvas2d'; let navigation; let quality; let importGeneration = 0; let importing = false; let viewMode = 'auto'; let has3DSource = false; let lastRenderDebugAt = 0; let lastFpsDebugAt = 0;
 const capabilities = await telemetry.measure('capabilities.detect', () => detectCapabilities());
 
 autoLog('BOOT', 'Session demarree', { distributionMode, hardware: capabilities });
@@ -104,12 +110,54 @@ elements.backend.textContent = backend === 'canvas2d' ? 'CANVAS 2D' : backend.to
 
 autoLog('PARSE', 'Catalogue de demonstration valide', { value: `${projected.features.length} entites` });
 
-function choose3DRenderer() { if (!capabilities.webgl2) throw new GeoEngineError('Le mode 3D exige WebGL2 sur ce navigateur', { code: 'WEBGL2_3D_REQUIRED' }); const instance = new WebGL3DRenderer(); instance.initialize(elements.canvas); return instance; }
+async function choose3DRenderer() {
+  // Backend priority for 3D: WebGPU first, WebGL2 fallback. Previously this
+  // was hard-locked to WebGL2 even when the session exposed webgpu:true -
+  // see docs/ADR-001 point 5.
+  if (capabilities.webgpu) {
+    try {
+      const instance = new WebGPU3DRenderer();
+      await instance.initialize(elements.canvas);
+      return { instance, backend: 'webgpu-3d', label: 'WEBGPU \u00b7 3D' };
+    } catch (error) {
+      autoLog('RENDER', 'WebGPU 3D refuse, repli WebGL2', { error: error.message });
+    }
+  }
+  if (!capabilities.webgl2) throw new GeoEngineError('Le mode 3D exige WebGPU ou WebGL2 sur ce navigateur', { code: 'WEBGPU_WEBGL2_3D_REQUIRED' });
+  const instance = new WebGL3DRenderer();
+  instance.initialize(elements.canvas);
+  return { instance, backend: 'webgl2-3d', label: 'WEBGL2 \u00b7 3D' };
+}
 function activateNavigation() { navigation?.destroy(); if (is3DMode()) navigation = new OrbitNavigation3D(elements.canvas, camera3d, { change: invalidate }); else navigation = new PointerNavigation(elements.canvas, camera, { change: invalidate, pointermove: cursor, click: pick }); }
 function is3DMode() { return viewMode === '3d' || (viewMode === 'auto' && has3DSource); }
+function load3DModel() {
+  if (activeDataset === '3d') return;
+  projected.load(MODEL_3D);
+  activeDataset = '3d';
+  has3DSource = true;
+}
+function restore2DSource() {
+  if (activeDataset === '2d') return;
+  projected.hydrate(current2DProjected.features, current2DProjected.index);
+  activeDataset = '2d';
+  has3DSource = current2DHas3D;
+}
 function resizeRenderer() {
   if (!renderer?.resize) return;
   renderer.resize(camera.width, camera.height, Math.min(window.devicePixelRatio || 1, quality?.devicePixelRatioCap ?? 2));
+}
+function sceneEpoch() {
+  // Anything that changes what the static buffer must contain: zoom
+  // (drives simplification tolerance + projection), the loaded dataset,
+  // and every layer/style toggle. Pan alone does NOT change this, which
+  // is exactly what lets renderScene reuse the cached bitmap while
+  // dragging the map.
+  return JSON.stringify({
+    zoom: camera.zoom, dataVersion: projected.version,
+    points: options.points, lines: options.lines, surfaces: options.surfaces, collections: options.collections,
+    cities: options.cities, routes: options.routes, labels: options.labels, labelDensity: options.labelDensity,
+    simplifyTolerancePx: options.simplifyTolerancePx, simplifyPolygons: options.simplifyPolygons, clipPolygons: options.clipPolygons,
+  });
 }
 function ensure2DRenderer() {
   if (renderer && renderer.canvas === elements.canvas && renderer.context) return renderer;
@@ -117,14 +165,29 @@ function ensure2DRenderer() {
 }
 function render() {
   const started = performance.now();
+  if (!renderer) return;
+  if (activeDataset === '2d' && projected.version !== current2DVersion) {
+    current2DProjected = { features: projected.features, index: projected.serializeIndex() };
+    current2DHas3D = collectionGeometrySummary({ type: 'FeatureCollection', features: projected.features.map((item) => ({ geometry: item.geometry })) }).has3D;
+    current2DVersion = projected.version;
+  }
   if (is3DMode()) {
     const scene = build3DScene(projected); renderer.render({ ...scene, camera3d });
     elements.zoom.textContent = `${camera3d.distance.toFixed(2)}×`; elements.geometryStatus.textContent = '3D'; elements.coordinateMode.textContent = 'WGS84 / 3D'; elements.mapTitle.textContent = 'Surface Lab'; elements.mapSubtitle.textContent = 'PolyhedralSurface / TIN · altitude relative';
     const durationMs = performance.now()-started; telemetry.count('render3dFrames'); telemetry.frame({ mode:'3d', durationMs, ...scene.stats }); if(performance.now()-lastRenderDebugAt>500){lastRenderDebugAt=performance.now();refreshDebug('RENDER','Frame 3D rendu',{durationMs,...scene.stats});}
   } else {
     ensure2DRenderer();
-    const scene = buildScene(projected, camera, options); renderer.render(scene); elements.zoom.textContent = camera.zoom.toFixed(2); elements.geometryStatus.textContent = '2D'; elements.coordinateMode.textContent = 'WGS84 / 2D'; elements.mapTitle.textContent = 'Geo Shapes'; elements.mapSubtitle.textContent = 'Longitude / latitude WGS 84';
-    const durationMs = performance.now()-started; telemetry.count('render2dFrames'); telemetry.frame({ mode:'2d', durationMs, ...scene.stats }); if(performance.now()-lastRenderDebugAt>500){lastRenderDebugAt=performance.now();refreshDebug('RENDER','Frame 2D rendu',{durationMs,...scene.stats});}
+    let stats;
+    if (renderer instanceof CanvasRenderer) {
+      // Static geometry/path cache: buildScene only actually runs when the
+      // camera leaves the cached margin or the epoch (zoom/layers/data)
+      // changes. Otherwise renderScene just shifts the cached bitmap.
+      stats = renderer.renderScene((cam, marginRatio) => buildScene(projected, cam, options, marginRatio), camera, sceneEpoch());
+    } else {
+      const scene = buildScene(projected, camera, options); renderer.render(scene); stats = scene.stats;
+    }
+    elements.zoom.textContent = camera.zoom.toFixed(2); elements.geometryStatus.textContent = '2D'; elements.coordinateMode.textContent = 'WGS84 / 2D'; elements.mapTitle.textContent = 'Geo Shapes'; elements.mapSubtitle.textContent = 'Longitude / latitude WGS 84';
+    const durationMs = performance.now()-started; telemetry.count('render2dFrames'); telemetry.frame({ mode:'2d', durationMs, ...stats }); if(performance.now()-lastRenderDebugAt>500){lastRenderDebugAt=performance.now();refreshDebug('RENDER','Frame 2D rendu',{durationMs,...stats});}
   }
 }
 const fps = new FpsMonitor({ onDegrade: () => setQuality(-1), onImprove: () => setQuality(1) });
@@ -147,14 +210,16 @@ async function setViewMode(nextMode){
   document.querySelectorAll('[data-view-mode]').forEach((button)=>button.classList.toggle('is-active',button.dataset.viewMode===viewMode));
   if(is3DMode()){
     try{
-      if(!(renderer instanceof WebGL3DRenderer)){
+      load3DModel();
+      if(!(renderer instanceof WebGL3DRenderer || renderer instanceof WebGPU3DRenderer)){
         navigation?.destroy();
         renderer?.destroy?.();
         renderer=undefined;
         replaceCanvas();
-        renderer=choose3DRenderer();
-        backend='webgl2-3d';
-        elements.backend.textContent='WEBGL2 · 3D';
+        const chosen=await choose3DRenderer();
+        renderer=chosen.instance;
+        backend=chosen.backend;
+        elements.backend.textContent=chosen.label;
       }
       activateNavigation();
       fit();
@@ -174,7 +239,8 @@ async function setViewMode(nextMode){
       return invalidate();
     }
   }else{
-    if(renderer instanceof WebGL3DRenderer){
+    restore2DSource();
+    if(renderer instanceof WebGL3DRenderer || renderer instanceof WebGPU3DRenderer){
       navigation?.destroy();
       renderer.destroy();
       renderer=undefined;
@@ -200,7 +266,7 @@ document.querySelector('#zoom-in').addEventListener('click',()=>{if(is3DMode())c
 document.querySelector('#zoom-out').addEventListener('click',()=>{if(is3DMode())camera3d.distance=Math.min(12,camera3d.distance*1.2);else camera.zoomAt(.5,camera.width/2,camera.height/2);invalidate();});
 document.querySelector('#fit-button').addEventListener('click',fit);document.querySelector('#close-readout').addEventListener('click',hideReadout);
 elements.saveLog.addEventListener('click',()=>{telemetry.event('export','log technique exporte par utilisateur');telemetry.download();});
-elements.clearLog.addEventListener('click',()=>{telemetry.events.length=0;telemetry.counters=Object.create(null);elements.debugStream.replaceChildren();refreshDebug('BOOT','Session telemetry remise a zero');});
+elements.clearLog.addEventListener('click',()=>{telemetry.reset();elements.debugStream.replaceChildren();refreshDebug('BOOT','Session telemetry remise a zero');});
 elements.importButton.addEventListener('click',()=>{if(!importing){elements.file.click();return;}importGeneration+=1;workerSource.cancel('Import annule par utilisateur');importing=false;elements.importButton.setAttribute('aria-busy','false');elements.importLabel.textContent='Importer une source GeoJSON';elements.importIcon.textContent='+';elements.progress.hidden=true;elements.progressBar.style.width='0';elements.message.textContent='Import annule';elements.details.textContent='La source precedente reste active';autoLog('PARSE','Import annule',{});});
 elements.file.addEventListener('change',async()=>{const file=elements.file.files?.[0];if(!file)return;const generation=++importGeneration;const importStarted=performance.now();try{importing=true;elements.importButton.setAttribute('aria-busy','true');elements.importLabel.textContent='Annuler l import';elements.importIcon.textContent='x';elements.message.textContent=`Analyse de ${file.name}`;elements.details.textContent=`${(file.size/1024/1024).toFixed(1)} Mo · pipeline instrumente`;elements.status.classList.remove('warning');elements.progress.hidden=false;elements.progressBar.style.width='4%';autoLog('BOOT',`Import demarre: ${file.name}`,{bytes:file.size,file:file.name});const result=await workerSource.parseFile(file,{useWorker:capabilities.worker,compact:true,onProgress:(progress)=>{if(generation!==importGeneration)return;elements.message.textContent=progress.message;elements.progressBar.style.width=`${Math.round(progress.progress*100)}%`;autoLog(progress.phase.toUpperCase(),progress.message,progress);}});if(generation!==importGeneration)return;if(result.projected&&result.projectedIndex)projected.hydrate(result.projected,result.projectedIndex);else if(result.data)projected.load(result.data);else throw new GeoEngineError('Le Worker n a retourne aucun cache geometrique exploitable');has3DSource=Boolean(result.summary?.geometry?.has3D);if(viewMode==='auto')await setViewMode('auto');elements.message.textContent=`${file.name} charge`;const stats=result.stats??{};const repairs=(stats.repairedFeatures??0)+(stats.retypedGeometries??0)+(stats.repairedRings??0)+(stats.normalizedRings??0)+(stats.repairedPositions??0)+(stats.droppedPositions??0)+(stats.droppedRings??0)+(stats.duplicateRings??0)+(stats.promotedPolygons??0);const losses=(stats.droppedPolygons??0)+(stats.droppedGeometries??0)+(stats.rejectedFeatures??0);const accepted=stats.acceptedFeatures??result.summary?.featureCount??0;const renderable=stats.renderableFeatures??accepted;elements.details.textContent=`${renderable} rendues / ${stats.inputFeatures??accepted} recues · ${repairs} reparation(s) · ${losses} perte(s) · ${result.worker?'worker':'synchrone'}`;elements.details.title=[`${(stats.positions??0).toLocaleString('fr-FR')} positions validees`,`${stats.warnings??result.warnings.length} avertissement(s)`,`${stats.surfaceFaces??0} face(s) 3D`,`${stats.tinTriangles??0} triangle(s) TIN`, `Types: ${Object.entries(result.summary?.geometry?.types??{}).map(([type,count])=>`${type}=${count}`).join(', ')||'aucun'}`,...result.warnings.slice(0,8).map((warning)=>`${warning.code}: ${warning.path}`)].join('\n');Object.entries(result.timings??{}).forEach(([name,value])=>autoLog(name.toUpperCase().includes('PROJECT')?'PROJECT':name.toUpperCase().includes('PARSE')?'PARSE':'DECODE',`Mesure ${name}`,{durationMs:value}));autoLog('INDEX','Cache spatial hydrate',{durationMs:performance.now()-importStarted,featureCount:projected.features.length,has3D:has3DSource});elements.status.classList.toggle('warning',(stats.warnings??result.warnings.length)>0);fit();}catch(error){if(error instanceof GeoEngineError&&error.context?.code==='IMPORT_ABORTED')return;elements.message.textContent=error instanceof GeoEngineError?error.message:'Lecture impossible';elements.details.textContent='La source precedente reste active';elements.status.classList.add('warning');autoLog('PARSE','Import echoue',{error:error.message,code:error.context?.code});}finally{if(generation===importGeneration){elements.file.value='';importing=false;elements.importButton.setAttribute('aria-busy','false');elements.importLabel.textContent='Importer une source GeoJSON';elements.importIcon.textContent='+';elements.progressBar.style.width='100%';window.setTimeout(()=>{if(generation===importGeneration)elements.progress.hidden=true;},250);}}});
 

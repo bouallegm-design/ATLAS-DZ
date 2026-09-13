@@ -1,6 +1,7 @@
 import { geometryPositionGroups } from '../../geo-engine/core/geometry.js';
 import { simplifyLine, simplifyRing } from '../../geo-engine/geometry/simplify.js';
 import { clipLine, clipPolygon } from '../../geo-engine/geometry/clip.js';
+import { buildGroundGrid } from '../../geo-engine/render/grid3d.js';
 
 const lineStyleFor = (feature, zoom) => {
   const roadClass = feature.properties?.routeClass;
@@ -32,10 +33,18 @@ const viewportBounds = (camera) => {
   return { minX: a.x, minY: a.y, maxX: b.x, maxY: b.y };
 };
 
-export function buildScene(cache, camera, options) {
+export function buildScene(cache, camera, options, marginRatio = 0) {
   const primitives = [];
-  const candidates = cache.search(viewportBounds(camera));
-  const screenBounds = { minX: -2, minY: -2, maxX: camera.width + 2, maxY: camera.height + 2 };
+  const bounds = viewportBounds(camera);
+  const marginXWorld = (camera.width * marginRatio) / camera.scale;
+  const marginYWorld = (camera.height * marginRatio) / camera.scale;
+  const searchBounds = marginRatio
+    ? { minX: bounds.minX - marginXWorld, minY: bounds.minY - marginYWorld, maxX: bounds.maxX + marginXWorld, maxY: bounds.maxY + marginYWorld }
+    : bounds;
+  const candidates = cache.search(searchBounds);
+  const marginXPx = camera.width * marginRatio;
+  const marginYPx = camera.height * marginRatio;
+  const screenBounds = { minX: -2 - marginXPx, minY: -2 - marginYPx, maxX: camera.width + 2 + marginXPx, maxY: camera.height + 2 + marginYPx };
   const tolerance = (options.simplifyTolerancePx ?? .7) / camera.scale;
   let renderedFeatures = 0;
   let renderedPaths = 0;
@@ -92,6 +101,7 @@ export function buildScene(cache, camera, options) {
   return {
     width: camera.width, height: camera.height, background: '#071d22', primitives,
     labelDensity: options.labelDensity ?? 1,
+    marginXPx, marginYPx,
     stats: { totalFeatures: cache.features.length, candidates: candidates.length, culled: Math.max(0, cache.features.length - candidates.length), renderedFeatures, primitives: primitives.length, paths: renderedPaths, positions: renderedPositions },
   };
 }
@@ -100,5 +110,6 @@ export function build3DScene(cache) {
   const features = cache.features.filter((item) => item.geometry?.type === 'PolyhedralSurface' || item.geometry?.type === 'TIN');
   const counts = { PolyhedralSurface: 0, TIN: 0 };
   features.forEach((item) => { counts[item.geometry.type] += 1; });
-  return { version: cache.version, features, counts, elevationExaggeration: .18, stats: { totalFeatures: cache.features.length, surfaceFeatures: features.length, polyhedralFeatures: counts.PolyhedralSurface, tinFeatures: counts.TIN, triangles: 0, vertices: 0 } };
+  const grid = buildGroundGrid();
+  return { version: cache.version, features, grid, counts, elevationExaggeration: .18, stats: { totalFeatures: cache.features.length, surfaceFeatures: features.length, polyhedralFeatures: counts.PolyhedralSurface, tinFeatures: counts.TIN, gridTriangles: grid.triangles, triangles: 0, vertices: 0 } };
 }

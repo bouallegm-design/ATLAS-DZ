@@ -1,4 +1,4 @@
-// Catalogue local de geometries GeoJSON et extensions de surface 3D.
+// Catalogue local 2D charge par defaut au demarrage.
 export const SHAPES = {
   type: 'FeatureCollection',
   features: [
@@ -9,33 +9,5 @@ export const SHAPES = {
     { type: 'Feature', properties: { name: 'Polygon avec trou', kind: 'country', shape: 'Polygon' }, geometry: { type: 'Polygon', coordinates: [[[-10, 22], [-1, 22], [-1, 28], [-10, 28], [-10, 22]], [[-8, 24], [-8, 26], [-3, 26], [-3, 24], [-8, 24]]] } },
     { type: 'Feature', properties: { name: 'MultiPolygon', kind: 'country', shape: 'MultiPolygon' }, geometry: { type: 'MultiPolygon', coordinates: [[[[-8, 36], [-4, 36], [-4, 40], [-8, 40], [-8, 36]]], [[[1, 38], [5, 38], [5, 42], [1, 42], [1, 38]]], [[[7, 33], [11, 33], [11, 37], [7, 37], [7, 33]]]] } },
     { type: 'Feature', properties: { name: 'GeometryCollection', kind: 'shape', shape: 'GeometryCollection' }, geometry: { type: 'GeometryCollection', geometries: [{ type: 'Point', coordinates: [0, 29] }, { type: 'LineString', coordinates: [[-1, 30], [0, 32], [1, 30]] }, { type: 'Polygon', coordinates: [[[2, 22], [8, 22], [8, 26], [2, 26], [2, 22]]] }] } },
-    {
-      type: 'Feature',
-      properties: { name: 'PolyhedralSurface — bloc 3D', kind: 'surface3d', shape: 'PolyhedralSurface', elevation: 'relative' },
-      geometry: {
-        type: 'PolyhedralSurface',
-        coordinates: [
-          [[[1.0, 34.0, 0], [3.0, 34.0, 0], [3.0, 36.0, 0], [1.0, 36.0, 0], [1.0, 34.0, 0]]],
-          [[[1.0, 34.0, 0], [1.0, 36.0, 0], [1.0, 36.0, 1.2], [1.0, 34.0, 1.2], [1.0, 34.0, 0]]],
-          [[[3.0, 34.0, 0], [3.0, 34.0, 1.2], [3.0, 36.0, 1.2], [3.0, 36.0, 0], [3.0, 34.0, 0]]],
-          [[[1.0, 34.0, 0], [1.0, 34.0, 1.2], [3.0, 34.0, 1.2], [3.0, 34.0, 0], [1.0, 34.0, 0]]],
-          [[[1.0, 36.0, 0], [3.0, 36.0, 0], [3.0, 36.0, 1.2], [1.0, 36.0, 1.2], [1.0, 36.0, 0]]],
-          [[[1.0, 34.0, 1.2], [1.0, 36.0, 1.2], [3.0, 36.0, 1.2], [3.0, 34.0, 1.2], [1.0, 34.0, 1.2]]]
-        ]
-      }
-    },
-    {
-      type: 'Feature',
-      properties: { name: 'TIN — terrain 3D', kind: 'surface3d', shape: 'TIN', elevation: 'meters-demo' },
-      geometry: {
-        type: 'TIN',
-        coordinates: [
-          [[[4.0, 35.0, 0], [6.0, 35.0, 0.4], [4.0, 37.0, 0.9], [4.0, 35.0, 0]]],
-          [[[6.0, 35.0, 0.4], [6.0, 37.0, 1.6], [4.0, 37.0, 0.9], [6.0, 35.0, 0.4]]],
-          [[[4.0, 37.0, 0.9], [6.0, 37.0, 1.6], [5.0, 38.2, 2.1], [4.0, 37.0, 0.9]]],
-          [[[6.0, 35.0, 0.4], [7.6, 35.8, 1.3], [6.0, 37.0, 1.6], [6.0, 35.0, 0.4]]]
-        ]
-      }
-    },
   ],
 };
