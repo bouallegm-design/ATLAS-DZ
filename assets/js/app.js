@@ -1,6 +1,6 @@
 import { Camera, GeoEngineError, ProjectedFeatureCache, WebMercatorProjection } from '../../geo-engine/core/index.js?v=20260913-geometry11';
-import { GeoJSONSource } from '../../plugins/geojson/geojson-source.js?v=20260913-geometry11';
-import { GeoJSONWorkerClient } from '../../plugins/geojson/geojson-worker-client.js?v=20260913-geometry11';
+import { GeoJSONSource } from '../../plugins/geojson/geojson-source.js?v=20260913-geometry12';
+import { GeoJSONWorkerClient } from '../../plugins/geojson/geojson-worker-client.js?v=20260913-geometry12';
 import { CanvasRenderer } from '../../plugins/canvas/canvas-renderer.js';
 import { PointerNavigation } from '../../plugins/interaction/pointer-navigation.js';
 import { OrbitNavigation3D } from '../../plugins/interaction/orbit-navigation-3d.js';

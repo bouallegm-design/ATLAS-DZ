@@ -1,5 +1,5 @@
 import { GeoEngineError } from '../../geo-engine/core/errors.js';
-import { GeoJSONSource, asFeatureCollection } from './geojson-source.js?v=20260913-geometry10';
+import { GeoJSONSource, asFeatureCollection } from './geojson-source.js?v=20260913-geometry12';
 import { ProjectedFeatureCache } from '../../geo-engine/geometry/projected-cache.js';
 import { WebMercatorProjection } from '../../geo-engine/core/web-mercator.js';
 import { collectionContainsPolygon, collectionGeometrySummary } from '../../geo-engine/geometry/inspect.js';
@@ -26,7 +26,7 @@ export class GeoJSONWorkerClient {
     options.onProgress?.({ phase: 'read', message: 'Fichier lu en memoire', progress: 0.12, elapsedMs: performance.now() - readStarted, bytes: buffer.byteLength });
     if (options.useWorker === false || typeof Worker === 'undefined') return this.fallback(buffer, options);
     return new Promise((resolve, reject) => {
-      const worker = new Worker(new URL('../../geo-engine/workers/geojson-worker.js?v=20260913-geometry10', import.meta.url), { type: 'module' });
+      const worker = new Worker(new URL('../../geo-engine/workers/geojson-worker.js?v=20260913-geometry12', import.meta.url), { type: 'module' });
       const id = requestId;
       this.active = { id, worker, reject };
       worker.onmessage = (event) => {

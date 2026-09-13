@@ -1,4 +1,4 @@
-import { GeoJSONSource, asFeatureCollection } from '../../plugins/geojson/geojson-source.js';
+import { GeoJSONSource, asFeatureCollection } from '../../plugins/geojson/geojson-source.js?v=20260913-geometry12';
 import { ProjectedFeatureCache } from '../geometry/projected-cache.js';
 import { WebMercatorProjection } from '../core/web-mercator.js';
 import { collectionContainsPolygon, collectionGeometrySummary } from '../geometry/inspect.js';

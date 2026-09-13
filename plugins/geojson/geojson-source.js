@@ -147,7 +147,7 @@ export class GeoJSONSource {
       if (this.repairPolygons && coordinateDepth(value.coordinates) === 4) {
         this.stats.retypedGeometries += 1;
         this.warn({ path, code: 'GEOMETRY_TYPE_REPAIRED', message: 'Type Polygon corrige en MultiPolygon selon la profondeur des coordonnees' });
-        return this.multiPolygon({ coordinates: value.coordinates }, path);
+        return this.multiPolygon({ type: 'MultiPolygon', coordinates: value.coordinates }, path);
       }
       const rings = this.polygonCoordinates(value.coordinates, `${path}.coordinates`);
       if (!rings) return null;
