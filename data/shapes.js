@@ -1,4 +1,7 @@
 // Catalogue local 2D charge par defaut au demarrage.
+// Les quatre dernieres features forment un mini reseau routier volontairement
+// partage : elles servent a verifier les jonctions, les points d'attache du
+// giratoire et le deplacement de sommets avant d'importer une source reelle.
 export const SHAPES = {
   type: 'FeatureCollection',
   features: [
@@ -9,5 +12,9 @@ export const SHAPES = {
     { type: 'Feature', properties: { name: 'Polygon avec trou', kind: 'country', shape: 'Polygon' }, geometry: { type: 'Polygon', coordinates: [[[-10, 22], [-1, 22], [-1, 28], [-10, 28], [-10, 22]], [[-8, 24], [-8, 26], [-3, 26], [-3, 24], [-8, 24]]] } },
     { type: 'Feature', properties: { name: 'MultiPolygon', kind: 'country', shape: 'MultiPolygon' }, geometry: { type: 'MultiPolygon', coordinates: [[[[-8, 36], [-4, 36], [-4, 40], [-8, 40], [-8, 36]]], [[[1, 38], [5, 38], [5, 42], [1, 42], [1, 38]]], [[[7, 33], [11, 33], [11, 37], [7, 37], [7, 33]]]] } },
     { type: 'Feature', properties: { name: 'GeometryCollection', kind: 'shape', shape: 'GeometryCollection' }, geometry: { type: 'GeometryCollection', geometries: [{ type: 'Point', coordinates: [0, 29] }, { type: 'LineString', coordinates: [[-1, 30], [0, 32], [1, 30]] }, { type: 'Polygon', coordinates: [[[2, 22], [8, 22], [8, 26], [2, 26], [2, 22]]] }] } },
+    { type: 'Feature', properties: { name: 'Carrefour test — axe est/ouest', kind: 'route', source: 'demo', routeClass: 'primary', highway: 'primary' }, geometry: { type: 'LineString', coordinates: [[-2, 34], [2.55, 34], [3.45, 34], [8, 34]] } },
+    { type: 'Feature', properties: { name: 'Carrefour test — axe nord/sud', kind: 'route', source: 'demo', routeClass: 'secondary', highway: 'secondary' }, geometry: { type: 'LineString', coordinates: [[3, 29], [3, 33.5], [3, 34.5], [3, 40]] } },
+    { type: 'Feature', properties: { name: 'Accès diagonal au giratoire', kind: 'route', source: 'demo', routeClass: 'route', highway: 'tertiary' }, geometry: { type: 'LineString', coordinates: [[-1, 31], [0.8, 32], [2.682, 33.682]] } },
+    { type: 'Feature', properties: { name: 'Rond-point de démonstration', kind: 'route', source: 'demo', routeClass: 'route', highway: 'primary', junction: 'roundabout', roundabout: true }, geometry: { type: 'LineString', coordinates: [[3, 34.5], [3.318, 34.318], [3.45, 34], [3.318, 33.682], [3, 33.5], [2.682, 33.682], [2.55, 34], [2.682, 34.318], [3, 34.5]] } },
   ],
 };

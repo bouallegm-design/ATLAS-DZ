@@ -22,7 +22,7 @@ if ($basePath !== '' && ($path === $basePath || strpos($path, $basePath . '/') =
 }
 
 // Extensions autorisees a servir directement depuis le systeme de fichiers.
-$publicExtensions = ['js', 'css', 'json', 'png', 'jpg', 'jpeg', 'svg', 'ico', 'webp', 'mvt', 'pbf', 'pmtiles', 'zip'];
+$publicExtensions = ['js', 'css', 'json', 'xml', 'gpx', 'osm', 'kml', 'png', 'jpg', 'jpeg', 'svg', 'ico', 'webp', 'mvt', 'pbf', 'pmtiles', 'zip'];
 
 // Resoudre le fichier demande.
 $publicFile = $path === '/' || $path === '' ? false : realpath(__DIR__ . '/' . ltrim($path, '/'));
@@ -35,7 +35,7 @@ if (
     && in_array(strtolower(pathinfo($publicFile, PATHINFO_EXTENSION)), $publicExtensions, true)
 ) {
     $mimeTypes = [
-        'js' => 'application/javascript', 'css' => 'text/css', 'json' => 'application/json',
+        'js' => 'application/javascript', 'css' => 'text/css', 'json' => 'application/json', 'xml' => 'application/xml', 'gpx' => 'application/gpx+xml', 'osm' => 'application/xml', 'kml' => 'application/vnd.google-earth.kml+xml',
         'png' => 'image/png', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'svg' => 'image/svg+xml',
         'ico' => 'image/x-icon', 'webp' => 'image/webp', 'mvt' => 'application/vnd.mapbox-vector-tile',
         'pbf' => 'application/x-protobuf', 'pmtiles' => 'application/vnd.pmtiles', 'zip' => 'application/zip',
@@ -57,7 +57,7 @@ header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-i
 
 $app = [
     'name' => 'ATLAS/DZ',
-    'version' => '1.0.0',
+    'version' => '1.3.0',
     'engine' => 'Geo Engine maison',
     'baseHref' => ($basePath === '' ? '' : rtrim($basePath, '/')) . '/',
     'downloadsEnabled' => true,

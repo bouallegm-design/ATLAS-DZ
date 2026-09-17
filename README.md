@@ -23,7 +23,10 @@ Le fichier `index.php` sert la page et les fichiers statiques depuis le meme dos
 - Selection automatique WebGL2, WebGL1 ou Canvas 2D.
 - Navigation par glisser, molette, zoom et recentrage.
 - Activation ou desactivation des villes, axes et labels.
-- Import de GeoJSON local avec validation, reparation controlee, index spatial et Worker.
+- Import local de GeoJSON/GeoJSONL, OSM XML, GPX et KML avec validation, reparation controlee, index spatial et Worker pour les gros GeoJSON.
+- Les ways OSM, tracks GPX et LineStrings redeviennent des features GeoJSON editables; les ronds-points fermes et les tags `highway` sont conserves.
+- Detection des croisements, jonctions partagees, T-junctions et points d'attache de giratoire directement dans les LineStrings projetes.
+- Mode `SOLO` pour isoler une feature, sommets visibles et mode `EDIT` pour deplacer les vertices au pointeur, restaurer la source et exporter le GeoJSON modifie.
 - Fallback synchrone si les Workers ne sont pas disponibles.
 - Import des polygones avec fallback Canvas pour conserver leur fidelite.
 
@@ -40,10 +43,11 @@ data/shapes.js                    Catalogue initial de geometries
 data/model3d.js                   Modele 3D de test charge a la demande
 geo-engine/render/grid3d.js       Grille 3D native au niveau z=0
 plugins/geojson/                  Validation GeoJSON et client Worker
+plugins/formats/                  Adaptateurs OSM XML, GPX, KML et GeoJSONL
 plugins/canvas/                   Rendu Canvas 2D
 plugins/interaction/              Pan, zoom, selection et orbite 3D
 geo-engine/core/                  Types geospatiaux, camera, projection et erreurs
-geo-engine/geometry/              Validation geometrique, cache, clipping et simplification
+geo-engine/geometry/              Validation geometrique, cache, jonctions, clipping et simplification
 geo-engine/spatial/               Index spatial en grille
 geo-engine/render/                Ordonnanceur, tessellation et backends WebGL
 geo-engine/render/webgpu/         Backend WebGPU 3D natif
@@ -66,9 +70,10 @@ Le sous-dossier `assets/js/` contient aussi les fichiers `app.js` et `scene.js`;
 - La vision d'architecture future est conservee dans [`docs/ADR-001-geospatial-architecture-v3.md`](docs/ADR-001-geospatial-architecture-v3.md).
 - Ne pas reintroduire de build npm, de copie Arena, de screenshot, de TypeScript ou de tests dans cette distribution runtime.
 
-## Limites connues
+## Formats et limites connues
 
-- Le format d'import est GeoJSON.
+- GeoJSON reste le format de reference. GeoJSONL/NDJSON, OSM XML (`.osm`), GPX (`.gpx`) et KML (`.kml`) sont normalises localement vers une FeatureCollection.
+- Les OSM PBF binaires, tuiles distantes, PMTiles et MVT ne font pas partie de cette distribution autonome; exporter un extrait OSM XML ou GeoJSON depuis votre outil local pour l'analyser ici.
+- Les relations OSM complexes sont signalees puis ignorees; les nodes etiquetes et les ways routiers restent charges.
 - Les donnees initiales sont integrees dans `data/shapes.js`.
-- Les tuiles distantes, PMTiles, MVT et OSM PBF ne font pas partie de cette distribution minimale.
 - La mesure avancee et le clustering restent hors perimetre.

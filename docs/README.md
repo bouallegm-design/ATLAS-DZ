@@ -9,7 +9,7 @@ index.php
   -> app/views/map.php
   -> assets/js/app.js
       -> data/shapes.js
-       -> plugins/geojson/
+       -> plugins/geojson/ et plugins/formats/
        -> plugins/canvas/ ou geo-engine/render/webgl*/
        -> geo-engine/core/, geometry/, spatial/, capabilities/
 ```
@@ -32,11 +32,17 @@ La section `Composition` filtre les points, lignes, surfaces, collections et lab
 
 La grille 2D n'est pas fixee a l'ecran : ses lignes sont calculees depuis la camera et les coordonnees monde projetees, avec des pas adaptatifs `1/2/5` et deux axes visibles a l'origine `0,0`. Elle donne un repere de type tuilage XYZ sans ajouter de serveur de tuiles. La grille 3D conserve ce principe visuel avec des lignes mineures, majeures et des axes renforces sur le plan de base.
 
-## Import GeoJSON
+## Import et normalisation des fichiers
 
-Le bouton d'import accepte `.json` et `.geojson`. Le traitement utilise un Worker lorsque le navigateur le permet. Le traitement valide les limites de profondeur, de positions et de dimensions, puis expose les avertissements et les pertes dans l'interface.
+Le bouton d'import accepte `.json`, `.geojson`, GeoJSONL/NDJSON, `.osm`/XML OSM, `.gpx` et `.kml`. `plugins/formats/vector-source.js` transforme les ways OSM, tracks/routes GPX et placemarks KML en FeatureCollection GeoJSON; les elevations GPX et les tags OSM sont conserves dans les proprietes ou la troisieme dimension. Le traitement GeoJSON utilise un Worker lorsque le navigateur le permet; les formats XML passent par `DOMParser` sur le thread principal puis suivent le meme validateur, la meme projection et le meme index spatial.
 
 Un import annule laisse la source precedente active. Un fichier invalide ne remplace pas la carte courante.
+
+## Debug des LineStrings
+
+`geo-engine/geometry/linework.js` conserve des references vers les coordonnees de chaque LineString/MultiLineString. `geo-engine/geometry/junctions.js` inscrit les vertices, puis utilise un index de segments pour trouver les croisements, les jonctions partagees, les T-junctions et les points d'attache d'un anneau ferme de giratoire. La vue affiche un code couleur: turquoise pour une jonction, corail pour un croisement et ambre pour un attachement de rond-point.
+
+Le bouton `SOLO` filtre la scene sur une feature. Le bouton `EDIT` capture un sommet visible, le deplace dans l'espace projete, reindexe la source et conserve la fermeture des anneaux. `Annuler sommets` restaure la copie de depart et `Exporter GeoJSON` reconvertit les coordonnees en longitude/latitude.
 
 ## Regle de mise a jour
 

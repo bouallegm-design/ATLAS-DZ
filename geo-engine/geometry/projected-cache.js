@@ -1,4 +1,5 @@
 import { createBBox, expandBBox, mergeBBox } from '../core/bbox.js';
+import { geometryPositionGroups } from '../core/geometry.js';
 import { GridSpatialIndex } from '../spatial/grid-index.js';
 
 function mapPositions(value, depth, projection, bounds) {
@@ -57,6 +58,31 @@ export class ProjectedFeatureCache {
     this.version += 1;
     return this;
   }
+
+  /** Recompute bounds and the spatial index after an in-place vertex edit. */
+  reindex() {
+    this.bounds = createBBox();
+    this.index = new GridSpatialIndex({ cellSize: this.cellSize });
+    this.features.forEach((item) => {
+      if (!item.geometry) return;
+      const bbox = createBBox();
+      for (const group of geometryPositionGroups(item.geometry)) {
+        for (const path of group) {
+          for (const point of path) {
+            if (point && Number.isFinite(point[0]) && Number.isFinite(point[1])) expandBBox(bbox, point[0], point[1]);
+          }
+        }
+      }
+      item.bbox = bbox;
+      if (Number.isFinite(bbox.minX)) {
+        mergeBBox(this.bounds, bbox);
+        this.index.insert(item);
+      }
+    });
+    this.version += 1;
+    return this;
+  }
+
   clear() {
     this.features = [];
     this.bounds = createBBox();
